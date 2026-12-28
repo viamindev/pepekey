@@ -30,17 +30,25 @@ int main(int argc,char **argv){@autoreleasepool{
  NSTask *child=[NSTask new];child.executableURL=NSBundle.mainBundle.executableURL;child.arguments=@[@"fixture"];
  if(![child launchAndReturnError:nil])return 3;
  int status=4;
- @try{
  pid_t pid=child.processIdentifier;
  Live *l=nil;
- for(int i=0;i<35&&!l;i++){spin(0.1);l=[[Live alloc]initWithPID:pid];}
+ @try{
+ // WebKit can expose a temporary focused element before the editor loads.
+ for(int i=0;i<35&&!l;i++){
+  spin(0.1);
+  Live *candidate=[[Live alloc]initWithPID:pid];
+  if(![candidate canPaste]||![candidate matches:@""])continue;
+  spin(0.1);
+  if([candidate canPaste]&&[candidate matches:@""])l=candidate;
+ }
  if(!l){NSLog(@"Fixture focus unavailable");return 4;}
  Listening *wave=[Listening new];[wave start];spin(0.3);
- if(wave.isKeyWindow||![l matches:@""]||!wave.visible)return 5;
+ if(![l canPaste]||wave.isKeyWindow||![l matches:@""]||!wave.visible){NSLog(@"Failed focus check: paste=%d key=%d matches=%d visible=%d frontmost=%d secure=%d same=%d cursor=%ld",[l canPaste],wave.isKeyWindow,[l matches:@""],wave.visible,NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==pid,IsSecureEventInputEnabled(),[l.field isEqual:focused(pid)],(long)caret((__bridge AXUIElementRef)l.field));return 5;}
  NSLog(@"Wave visible, focus preserved, native keyboard mode %d",l.keyboard);
  for(NSString *s in @[@"Это тест",@"Это проверка.",@"Это проверка. Hello"]){
- if(![l update:s]){NSLog(@"AX failed on %@",s);return 6;}spin(0.1);
+ if(![l update:s]){NSLog(@"AX failed on %@, focused=%d cursor=%ld keyboard=%d foreground=%d",s,[l stillFocused],(long)caret((__bridge AXUIElementRef)l.field),l.keyboard,NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==pid);return 6;}spin(0.1);
  }
+ if([l canPaste])return 14; // The cursor moved since recording started.
  l.keyboard=YES;
  for(NSString *s in @[@"Это проверка. Hello world",@"Это проверка. Hello there!",@"Это проверка. Hello there! Тест"]){
  if(![l update:s]){NSLog(@"Keyboard failed on %@",s);return 7;}spin(0.1);
@@ -56,8 +64,19 @@ int main(int argc,char **argv){@autoreleasepool{
  if(![l deliver:expected final:YES])return 12;spin(0.1);
  if(![l matches:expected])return 13;
  NSLog(@"Append-only partials and final verified");
- [wave stop];if(wave.visible||[(Wave*)wave.contentView tick])return 8;
+ Live *second=[[Live alloc]initWithPID:pid];
+ second.appendOnly=YES;
+ if(![second deliver:@"Новая фраза." final:YES])return 15;
+ spin(0.1);
+ if(![second matches:@" Новая фраза."])return 15;
+ NSString *longText=[@"слово " stringByPaddingToLength:360 withString:@"слово " startingAtIndex:0];
+ NSString *paragraphs=[longText stringByAppendingString:@"конец.\n\nДальше."];
+ if(![keyboardText(paragraphs) isEqual:[longText stringByAppendingString:@"конец. Дальше."]])return 16;
+ NSLog(@"Session spacing and paragraph normalization verified");
+ [wave stop];spin(0.35);if(wave.visible||[(Wave*)wave.contentView tick])return 8;
  NSLog(@"Field verified after 6 edits; wave hidden, timer stopped");status=0;
- }@finally{[child terminate];}
+ }@finally{
+ if(status&&l)NSLog(@"Failure: front=%d secure=%d sameField=%d sameWindow=%d cursor=%ld",NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==pid,IsSecureEventInputEnabled(),[l.field isEqual:focused(pid)],[l.window isEqual:attr((__bridge AXUIElementRef)l.field,kAXWindowAttribute)],(long)caret((__bridge AXUIElementRef)l.field));
+ [child terminate];}
  return status;
 }}

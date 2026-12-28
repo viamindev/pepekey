@@ -17,13 +17,13 @@ extern void close_microphone(void*);
  BOOL ready,busy,waiting,failed;
  NSTimer *limit;
  pid_t target;
- NSString *note,*test;
+ NSString *noteRU,*noteEN,*test;
  int stage;
  double started;
  AVAudioPlayer *on,*off;
  Live *live;
  BOOL streaming;
- BOOL requestedAccess,attempted;
+ BOOL copied;
  Listening *wave;
  NSInteger drafts;
  NSMutableString *simulated;
@@ -39,6 +39,20 @@ static BOOL russianUI(void){
  return [NSLocale.preferredLanguages.firstObject hasPrefix:@"ru"];
 }
 static NSString *UI(NSString *ru,NSString *en){return russianUI()?ru:en;}
+static NSString *shortcutLabel(void){
+ NSString *label=[D stringForKey:@"label"];
+ return russianUI()?[label stringByReplacingOccurrencesOfString:@"Space" withString:@"Пробел"]:label;
+}
+static BOOL systemShortcut(UInt32 code,UInt32 mods){
+ CFArrayRef entries=NULL;
+ if(CopySymbolicHotKeys(&entries)!=noErr)return NO;
+ for(NSDictionary *entry in CFBridgingRelease(entries)){
+  if([entry[(__bridge NSString*)kHISymbolicHotKeyEnabled] boolValue]&&
+     [entry[(__bridge NSString*)kHISymbolicHotKeyCode] unsignedIntValue]==code&&
+     [entry[(__bridge NSString*)kHISymbolicHotKeyModifiers] unsignedIntValue]==mods)return YES;
+ }
+ return NO;
+}
 static OSStatus handle(EventHandlerCallRef handler,EventRef e,void *ctx){
  [app press:GetEventKind(e)==kEventHotKeyPressed];return noErr;
 }
@@ -58,7 +72,10 @@ static void report(int code,const char *s){
  dispatch_async(dispatch_get_main_queue(),^{[app result:code text:text];});
 }
 @implementation Menu
--(BOOL)bind:(UInt32)c mods:(UInt32)m {
+-(BOOL)bind:(UInt32)c mods:(UInt32)m restoring:(BOOL)restoring {
+ // An existing shortcut may work even when macOS lists it as symbolic.
+ // On upgrade let RegisterEventHotKey decide whether we can reclaim it.
+ if(!restoring&&systemShortcut(c,m))return NO;
  EventHotKeyRef next=NULL;
  if(RegisterEventHotKey(c,m,(EventHotKeyID){'TASR',1},GetApplicationEventTarget(),0,&next)!=noErr)return NO;
  if(key)UnregisterEventHotKey(key);
@@ -74,68 +91,99 @@ static void report(int code,const char *s){
  tray.menu.autoenablesItems=NO;
  on=tone(YES);off=tone(NO);
  EventTypeSpec events[]={{kEventClassKeyboard,kEventHotKeyPressed},{kEventClassKeyboard,kEventHotKeyReleased}};
- if(InstallApplicationEventHandler(handle,2,events,NULL,NULL)==noErr)
- [self bind:[D integerForKey:@"code"] mods:[D integerForKey:@"mods"]];
- [self show:UI(@"Загрузка модели…", @"Loading model…")];
+ if(!testing&&InstallApplicationEventHandler(handle,2,events,NULL,NULL)==noErr)
+ [self bind:[D integerForKey:@"code"] mods:[D integerForKey:@"mods"] restoring:[D persistentDomainForName:NSBundle.mainBundle.bundleIdentifier][@"mods"]!=nil];
+ [self showRU:@"Загрузка модели…" en:@"Loading model…"];
  [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(sleep:) name:NSWorkspaceWillSleepNotification object:nil];
  initialize([NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"models"].fileSystemRepresentation,report);
 }
--(void)show:(NSString*)s{
- note=s;
- NSString *symbol=mic?@"record.circle.fill":failed||!key?@"exclamationmark.triangle":busy||!ready?@"ellipsis.circle":@"waveform";
- tray.button.image=[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:@"VoxKey"];
- tray.button.contentTintColor=mic?NSColor.systemRedColor:nil;
- tray.button.toolTip=[NSString stringWithFormat:@"VoxKey  ·  %@  ·  %@",note,[D stringForKey:@"label"]];
+-(void)showRU:(NSString*)ru en:(NSString*)en {
+ copied=NO;
+ noteRU=ru;
+ noteEN=en;
+ [self refreshStatus];
 }
--(NSMenuItem*)row:(NSString*)title tag:(NSInteger)t checked:(BOOL)check{
- NSMenuItem *i=[[NSMenuItem alloc]initWithTitle:title action:t?@selector(selectRow:):NULL keyEquivalent:@""];
- i.target=self;i.tag=t;i.state=check;i.enabled=t && ((!mic&&!busy&&!waiting)||t>=9);
- [tray.menu addItem:i];return i;
-}
--(void)menuNeedsUpdate:(NSMenu*)m{
- [m removeAllItems];
- [self row:[@"VoxKey   ·   " stringByAppendingString:note] tag:0 checked:NO];
- if(mic)[self row:UI(@"Остановить запись", @"Stop recording") tag:9 checked:NO].image=[NSImage imageWithSystemSymbolName:@"stop.fill" accessibilityDescription:nil];
- if(!AXIsProcessTrusted()&&(flag(@"live")||flag(@"paste")))[self row:UI(@"Разрешить ввод…", @"Allow typing…") tag:12 checked:NO];
- if([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]==AVAuthorizationStatusDenied)[self row:UI(@"Разрешить микрофон…", @"Allow microphone…") tag:14 checked:NO];
- if(!key)[self row:UI(@"Сочетание занято", @"Shortcut unavailable") tag:0 checked:NO];
- [m addItem:NSMenuItem.separatorItem];
- [self row:UI(@"Язык диктовки",@"Dictation language") tag:0 checked:NO];
- [self row:@"Русский" tag:1 checked:!flag(@"en")];
- [self row:@"English" tag:2 checked:flag(@"en")];
- [m addItem:NSMenuItem.separatorItem];
- [self row:UI(@"Удержание", @"Hold to talk") tag:3 checked:!flag(@"toggle")];
- [self row:UI(@"Переключатель", @"Toggle recording") tag:4 checked:flag(@"toggle")];
- [self row:[UI(@"Клавиши     ", @"Shortcut      ") stringByAppendingString:[D stringForKey:@"label"]] tag:5 checked:NO];
- [m addItem:NSMenuItem.separatorItem];
- [self row:UI(@"Фокус на голосе", @"Voice focus") tag:13 checked:flag(@"focus")].enabled=!mic&&!busy&&!waiting;
- [self row:UI(@"Звуковые сигналы", @"Sound cues") tag:6 checked:flag(@"sound")];
- [self row:UI(@"Проверить звук", @"Test sound") tag:11 checked:NO].enabled=!mic&&!busy;
- [self row:UI(@"Ввод в реальном времени", @"Live typing") tag:8 checked:flag(@"live")];
- [self row:UI(@"Автовставка после записи", @"Paste after recording") tag:7 checked:flag(@"paste")&&!flag(@"live")];
- [m addItem:NSMenuItem.separatorItem];
- NSMenuItem *language=[self row:UI(@"Язык интерфейса",@"Interface language") tag:15 checked:NO];
- language.enabled=!mic&&!busy&&!waiting;
- language.action=NULL;
- NSMenu *choices=[NSMenu new];
- for(NSInteger tag=16;tag<=17;tag++){
- NSMenuItem *choice=[choices addItemWithTitle:tag==16?@"Русский":@"English" action:@selector(selectRow:) keyEquivalent:@""];
- choice.tag=tag;choice.target=self;choice.state=(tag==16)==russianUI();
+-(NSString*)statusText {
+ NSString *status=UI(noteRU,noteEN);
+ if(!testing&&ready&&!busy&&!mic&&!waiting){
+  AVAuthorizationStatus access=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+  if(access==AVAuthorizationStatusDenied||access==AVAuthorizationStatusRestricted)
+   status=UI(@"Нет доступа к микрофону",@"Microphone access denied");
+
  }
- language.submenu=choices;
- [self row:UI(@"Выйти", @"Quit") tag:10 checked:NO];
+ return status;
+}
+-(void)refreshStatus {
+ NSString *symbol=mic?@"record.circle.fill":failed||!key?@"exclamationmark.triangle":busy||!ready?@"ellipsis.circle":@"waveform";
+ AVAuthorizationStatus access=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+ if(!mic&&!busy&&ready&&(access==AVAuthorizationStatusDenied||access==AVAuthorizationStatusRestricted))symbol=@"mic.slash";
+ else if(copied)symbol=@"doc.on.clipboard";
+ NSString *status=[self statusText];
+ tray.button.image=[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:[@"VoxKey · " stringByAppendingString:status]];
+ tray.button.contentTintColor=mic?NSColor.systemRedColor:nil;
+ tray.button.toolTip=[NSString stringWithFormat:@"VoxKey · %@ · %@",status,shortcutLabel()];
+}
+-(NSMenuItem*)row:(NSString*)title tag:(NSInteger)tag icon:(NSString*)icon {
+ NSMenuItem *item=[tray.menu addItemWithTitle:title action:@selector(selectRow:) keyEquivalent:@""];
+ item.target=self;
+ item.tag=tag;
+ item.enabled=!mic&&!busy&&!waiting;
+ if(icon)item.image=[NSImage imageWithSystemSymbolName:icon accessibilityDescription:nil];
+ return item;
+}
+-(void)choices:(NSString*)title icon:(NSString*)icon tag:(NSInteger)tag
+        labels:(NSArray<NSString*>*)labels tags:(NSArray<NSNumber*>*)tags selected:(NSInteger)selected {
+ NSString *current=labels[[tags indexOfObject:@(selected)]];
+ NSMenuItem *parent=[self row:[NSString stringWithFormat:@"%@ · %@",title,current] tag:tag icon:icon];
+ parent.action=NULL;
+ NSMenu *menu=[[NSMenu alloc] initWithTitle:title];
+ menu.autoenablesItems=NO;
+ for(NSUInteger idx=0;idx<labels.count;idx++){
+  NSMenuItem *choice=[menu addItemWithTitle:labels[idx] action:@selector(selectRow:) keyEquivalent:@""];
+  choice.tag=tags[idx].integerValue;
+  choice.target=self;
+  choice.state=choice.tag==selected;
+  choice.enabled=parent.enabled;
+ }
+ parent.submenu=menu;
+}
+-(void)menuNeedsUpdate:(NSMenu*)m {
+ [m removeAllItems];
+ [self refreshStatus];
+ [m addItem:[NSMenuItem sectionHeaderWithTitle:[@"VoxKey · " stringByAppendingString:[self statusText]]]];
+ if(mic)[self row:UI(@"Остановить запись",@"Stop recording") tag:9 icon:@"stop.circle.fill"].enabled=YES;
+ if(!AXIsProcessTrusted()&&(flag(@"live")||flag(@"paste")))
+  [self row:UI(@"Разрешить ввод…",@"Allow typing…") tag:12 icon:@"accessibility"];
+ AVAuthorizationStatus access=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+ if(access==AVAuthorizationStatusDenied||access==AVAuthorizationStatusRestricted)
+  [self row:UI(@"Настройки микрофона…",@"Microphone settings…") tag:14 icon:@"mic.slash"];
+ NSString *shortcut=key?UI(@"Изменить сочетание",@"Change shortcut"):UI(@"Сочетание занято",@"Shortcut unavailable");
+ [self row:[NSString stringWithFormat:@"%@ · %@…",shortcut,shortcutLabel()] tag:5 icon:key?@"keyboard":@"exclamationmark.triangle"];
+ [m addItem:NSMenuItem.separatorItem];
+ NSArray *languages=@[@"Русский",@"English"];
+ [self choices:UI(@"Диктовка",@"Dictation") icon:@"mic" tag:20 labels:languages tags:@[@1,@2] selected:flag(@"en")?2:1];
+ [self choices:UI(@"Запись",@"Recording") icon:@"record.circle" tag:21
+        labels:@[UI(@"Удерживать",@"Hold to talk"),UI(@"Переключатель",@"Toggle")]
+          tags:@[@3,@4] selected:flag(@"toggle")?4:3];
+ [self choices:UI(@"Ввод",@"Output") icon:@"text.cursor" tag:22
+        labels:@[UI(@"Во время речи",@"As you speak"),UI(@"После записи",@"Paste after recording"),UI(@"Только копировать",@"Clipboard only")]
+          tags:@[@8,@7,@18] selected:flag(@"live")?8:flag(@"paste")?7:18];
+ [m addItem:NSMenuItem.separatorItem];
+ [self row:UI(@"Фокус на голосе",@"Voice focus") tag:13 icon:nil].state=flag(@"focus");
+ [self row:UI(@"Звуковые сигналы",@"Sound cues") tag:6 icon:nil].state=flag(@"sound");
+ [self row:UI(@"Проверить звук",@"Test sound") tag:11 icon:@"speaker.wave.2"];
+ [m addItem:NSMenuItem.separatorItem];
+ [self choices:UI(@"Интерфейс",@"Interface") icon:@"globe" tag:15 labels:languages tags:@[@16,@17] selected:russianUI()?16:17];
+ [self row:UI(@"Выйти",@"Quit") tag:10 icon:@"power"].enabled=YES;
  NSString *version=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
- NSMenuItem *footer=[self row:[UI(@"Версия ", @"Version ") stringByAppendingString:version] tag:0 checked:NO];
- footer.attributedTitle=[[NSAttributedString alloc] initWithString:footer.title attributes:@{
- NSFontAttributeName:[NSFont systemFontOfSize:NSFont.smallSystemFontSize],
- NSForegroundColorAttributeName:NSColor.secondaryLabelColor}];
+ [m addItem:[NSMenuItem sectionHeaderWithTitle:[UI(@"Версия ",@"Version ") stringByAppendingString:version]]];
 }
 -(void)selectRow:(NSMenuItem*)i{
  switch(i.tag){
  case 16:case 17:{
  NSString *lang=i.tag==16?@"ru":@"en";
  if(testing)testLanguage=lang;else [D setObject:lang forKey:@"interfaceLanguage"];
- [self show:failed?UI(@"Ошибка модели",@"Model error"):ready?UI(@"Готово",@"Ready"):UI(@"Загрузка модели…",@"Loading model…")];break;}
+ [self refreshStatus];break;}
 
  case 14:[NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"]];break;
  case 12:[NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];break;
@@ -148,18 +196,13 @@ static void report(int code,const char *s){
  playTone(on);
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,450*NSEC_PER_MSEC),dispatch_get_main_queue(),^{playTone(self->off);});
  break;}
- case 8:{
- BOOL enable=!flag(@"live");[D setBool:NO forKey:@"paste"];[D setBool:enable forKey:@"live"];
- if(enable){
- if(!AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES}))
- [self show:UI(@"Нужен Универсальный доступ", @"Accessibility access required")];
+ case 8:case 7:case 18:{
+ [D setBool:i.tag==8 forKey:@"live"];
+ [D setBool:i.tag==7 forKey:@"paste"];
+ if(i.tag!=18&&!testing&&!AXIsProcessTrusted()){
+  AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES});
  }
- break;}
- case 7:{
- BOOL enable=flag(@"live")||!flag(@"paste");[D setBool:NO forKey:@"live"];
- [D setBool:enable forKey:@"paste"];
- if(enable&&!AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES}))
- [self show:UI(@"Нужен Универсальный доступ", @"Accessibility access required")];
+ [self refreshStatus];
  break;}
  case 9:[self stop];break;
  case 10:[NSApp terminate:nil];break;
@@ -179,13 +222,17 @@ static void report(int code,const char *s){
  if(f&NSEventModifierFlagCommand){m|=cmdKey;[label appendString:@"⌘"];}
  NSString *s=e.charactersIgnoringModifiers.uppercaseString;
  if(!(m&~shiftKey)||!s.length||(e.keyCode!=49&&[s rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet].location==NSNotFound)){NSBeep();return nil;}
+ if(m==cmdKey&&[@[@(kVK_ANSI_C),@(kVK_ANSI_V),@(kVK_ANSI_X),@(kVK_ANSI_Z),@(kVK_ANSI_A),@(kVK_ANSI_Q)] containsObject:@(e.keyCode)]){
+  a.informativeText=UI(@"Стандартная команда macOS. Добавьте ⌥ или ⌃.",@"Standard macOS command. Add ⌥ or ⌃.");
+  NSBeep();return nil;
+ }
  [label appendString:e.keyCode==49?@"Space":s];
- if(!(self->key&&e.keyCode==[D integerForKey:@"code"]&&m==[D integerForKey:@"mods"])&&![self bind:e.keyCode mods:m]){
+ if(!(self->key&&e.keyCode==[D integerForKey:@"code"]&&m==[D integerForKey:@"mods"])&&![self bind:e.keyCode mods:m restoring:NO]){
  a.informativeText=UI(@"Сочетание занято. Попробуйте другое.", @"That shortcut is in use. Try another one.");NSBeep();return nil;}
  [D setInteger:e.keyCode forKey:@"code"];[D setInteger:m forKey:@"mods"];[D setObject:label forKey:@"label"];
  [NSApp abortModal];return nil;
  }];
- [NSApp activateIgnoringOtherApps:YES];[a runModal];[NSEvent removeMonitor:monitor];waiting=NO;[self show:note];
+ [NSApp activateIgnoringOtherApps:YES];[a runModal];[NSEvent removeMonitor:monitor];waiting=NO;[self refreshStatus];
 }
 -(void)press:(BOOL)down{
  if(test)return;
@@ -194,32 +241,27 @@ static void report(int code,const char *s){
  if(action!=1||!ready||busy||waiting)return;
  AVAuthorizationStatus status=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
  if(status==AVAuthorizationStatusNotDetermined){
- waiting=YES;[self show:UI(@"Доступ к микрофону", @"Microphone access")];
+ waiting=YES;[self showRU:@"Доступ к микрофону" en:@"Microphone access"];
  [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL ok){
- dispatch_async(dispatch_get_main_queue(),^{self->waiting=NO;[self show:ok?UI(@"Нажмите сочетание ещё раз", @"Press the shortcut again"):UI(@"Нет доступа к микрофону", @"Microphone access denied")];});}];return;}
- if(status!=AVAuthorizationStatusAuthorized){[self show:UI(@"Нет доступа к микрофону", @"Microphone access denied")];return;}
+ dispatch_async(dispatch_get_main_queue(),^{self->waiting=NO;if(ok)[self showRU:@"Нажмите сочетание ещё раз" en:@"Press the shortcut again"];else [self showRU:@"Готово" en:@"Ready"];});}];return;}
+ if(status!=AVAuthorizationStatusAuthorized){[self showRU:@"Готово" en:@"Ready"];return;}
  target=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
  streaming=flag(@"live");
- if(streaming&&!AXIsProcessTrusted()&&!requestedAccess){
- requestedAccess=YES;
- AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES});
- [self show:UI(@"Разрешите Универсальный доступ", @"Allow Accessibility access")];return;
- }
- attempted=NO;
  live=nil;
  begin_session(flag(@"en"),flag(@"focus"));mic=microphone();
- if(!mic){busy=YES;failed=YES;end_session();[self show:UI(@"Микрофон недоступен", @"Microphone unavailable")];return;}
+ if(!mic){busy=YES;failed=YES;end_session();[self showRU:@"Микрофон недоступен" en:@"Microphone unavailable"];return;}
  if(!wave)wave=[Listening new];[wave start];
  if(flag(@"sound"))playTone(on);
- if(streaming)live=[[Live alloc]initWithPID:target];
- [self show:streaming&&!live?UI(@"Запись · Итог в буфер", @"Recording · Copy to clipboard"):UI(@"Идёт запись", @"Recording")];
- limit=[NSTimer scheduledTimerWithTimeInterval:300 repeats:NO block:^(NSTimer*t){[self stop];}];
+ if(streaming||flag(@"paste"))live=[[Live alloc]initWithPID:target];
+ if(!live)[self showRU:@"Запись · Итог в буфер" en:@"Recording · Copy to clipboard"];else [self showRU:@"Идёт запись" en:@"Recording"];
+ limit=[NSTimer timerWithTimeInterval:300 repeats:NO block:^(NSTimer*t){[self stop];}];
+ [NSRunLoop.mainRunLoop addTimer:limit forMode:NSRunLoopCommonModes];
 }
 -(void)sleep:(NSNotification*)n{[self stop];edge(false,false,false);}
 -(void)stop{
  if(!mic)return;
  [wave stop];[limit invalidate];limit=nil;close_microphone(mic);mic=NULL;busy=YES;
- end_session();if(flag(@"sound"))playTone(off);[self show:UI(@"Распознаю…", @"Transcribing…")];
+ end_session();if(flag(@"sound"))playTone(off);[self showRU:@"Распознаю…" en:@"Transcribing…"];
 }
 -(void)applicationWillTerminate:(NSNotification*)n{if(key)UnregisterEventHotKey(key);close_microphone(mic);}
 -(void)result:(int)code text:(NSString*)s{
@@ -230,15 +272,13 @@ static void report(int code,const char *s){
  [simulated replaceCharactersInRange:NSMakeRange(prefix,simulated.length-prefix) withString:[s substringFromIndex:prefix]];
  if(![simulated isEqual:s])exit(5);
  }else if(streaming&&mic){
- if(!attempted&&!live&&target==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier)live=[[Live alloc]initWithPID:target];
- if(live)attempted=YES;
- if(live&&![live deliver:s final:NO]){live=nil;[self show:UI(@"Ввод приостановлен · Итог в буфер", @"Typing paused · Copy to clipboard")];}
+ if(live&&![live deliver:s final:NO]){live=nil;[self showRU:@"Ввод приостановлен · Итог в буфер" en:@"Typing paused · Copy to clipboard"];}
  }
  return;
  }
 
 
- if(code<0){failed=YES;ready=NO;[self stop];[self show:UI(@"Ошибка модели", @"Model error")];if(test){NSLog(@"%@",s);exit(1);}return;}
+ if(code<0){failed=YES;ready=NO;[self stop];[self showRU:@"Ошибка модели" en:@"Model error"];if(test){NSLog(@"%@",s);exit(1);}return;}
  ready=YES;busy=NO;
  if(test){
  if(stage){
@@ -249,6 +289,7 @@ static void report(int code,const char *s){
  if(![simulated isEqual:s])exit(5);
  }else if(!on||!off||on.duration<0.15||off.duration<0.15)exit(6);
  simulated=[NSMutableString new];drafts=0;
+ [self showRU:@"Микрофон недоступен" en:@"Microphone unavailable"];
  [self menuNeedsUpdate:tray.menu];
  BOOL enBefore=flag(@"en");
  for(NSNumber *choice in @[@16,@17,@16]){
@@ -256,14 +297,21 @@ static void report(int code,const char *s){
  if(!item||!item.enabled)exit(21);
  [self selectRow:item];[self menuNeedsUpdate:tray.menu];
  BOOL ru=choice.integerValue==16;
+ if(![tray.menu.itemArray.firstObject.title isEqual:ru?@"VoxKey · Микрофон недоступен":@"VoxKey · Microphone unavailable"])exit(23);
+ for(NSNumber *tag in @[@15,@20,@21,@22]){
+  NSMenu *choices=[tray.menu itemWithTag:tag.integerValue].submenu;
+  NSInteger checked=0;
+  for(NSMenuItem *choice in choices.itemArray)checked+=choice.state==NSControlStateValueOn;
+  if(checked!=1)exit(24);
+ }
  if(![[tray.menu itemWithTag:10].title isEqual:ru?@"Выйти":@"Quit"]||
- ![tray.menu.itemArray.lastObject.attributedTitle.string hasPrefix:ru?@"Версия ":@"Version "]||
+ ![tray.menu.itemArray.lastObject.title hasPrefix:ru?@"Версия ":@"Version "]||
  ![[[tray.menu itemWithTag:15].submenu itemWithTag:choice.integerValue] state]||flag(@"en")!=enBefore)exit(22);
  }
  NSLog(@"UI ru -> en -> ru OK; dictation unchanged");
  NSMenuItem *footer=tray.menu.itemArray.lastObject;
- NSLog(@"Footer: %@",footer.attributedTitle.string);
- if(footer.enabled||![footer.attributedTitle.string hasPrefix:UI(@"Версия ", @"Version ")])exit(9);
+ NSLog(@"Footer: %@",footer.title);
+ if(!footer.isSectionHeader||![footer.title hasPrefix:UI(@"Версия ", @"Version ")])exit(9);
  NSLog(@"stage=%d %@ %.3fs hotkey=%d rows=%ld",stage,s,stage?CFAbsoluteTimeGetCurrent()-started:0,key!=NULL,(long)tray.menu.numberOfItems);
  if(stage&&![s.lowercaseString containsString:stage==1?@"проверка":@"hello"])exit(2);
  if(stage==2){
@@ -287,17 +335,24 @@ static void report(int code,const char *s){
  end_session();return;
  }
  if(!code){
- [self show:UI(@"Готово", @"Ready")];
+ [self showRU:@"Готово" en:@"Ready"];
  if(!flag(@"welcome14")){
  [D setBool:YES forKey:@"welcome14"];
  waiting=YES;
- BOOL ru=russianUI();
- NSAlert *a=[NSAlert new];a.messageText=ru?@"VoxKey в строке меню":@"VoxKey is in your menu bar";
- NSString *help=ru?@"Диктовка: %@. Настройки доступны по значку волны. Для ввода в другие приложения разрешите управление в настройках конфиденциальности. При первой диктовке разрешите микрофон и нажмите сочетание ещё раз.":@"Dictate with %@. Click the waveform to adjust settings. Allow Accessibility under Privacy & Security to type into other apps. On first dictation, allow the microphone and press the shortcut again.";
- a.informativeText=[NSString stringWithFormat:help,key?[D stringForKey:@"label"]:(ru?@"выберите свободное сочетание":@"choose an available shortcut")];
- BOOL needsAccess=!AXIsProcessTrusted();
- if(needsAccess)[a addButtonWithTitle:ru?@"Настроить ввод":@"Set up typing"];
- [a addButtonWithTitle:ru?@"Закрыть":@"Close"];
+ NSAlert *a=[NSAlert new];
+ a.messageText=UI(@"VoxKey в строке меню",@"VoxKey is in your menu bar");
+ NSString *hint=flag(@"toggle")
+  ?UI(@"Нажмите %@, чтобы начать диктовку. Нажмите ещё раз, чтобы закончить.",@"Press %@ to dictate. Press again to stop.")
+  :UI(@"Удерживайте %@ и говорите. Отпустите клавиши, чтобы закончить.",@"Hold %@ while speaking. Release to stop.");
+ NSString *start=key?[NSString stringWithFormat:hint,shortcutLabel()]
+  :UI(@"Сочетание занято. Выберите другое в меню VoxKey.",@"Shortcut unavailable. Choose another in the VoxKey menu.");
+ BOOL needsAccess=(flag(@"live")||flag(@"paste"))&&!AXIsProcessTrusted();
+ NSString *permissions=needsAccess
+  ?UI(@"Для ввода в другие приложения разрешите VoxKey управлять Mac в разделе «Универсальный доступ».",@"Allow VoxKey in Accessibility to type into other apps.")
+  :UI(@"Нажмите значок волны, чтобы изменить настройки.",@"Click the waveform to change settings.");
+ a.informativeText=[@[start,permissions,UI(@"При первом запросе разрешите микрофон и повторите сочетание.",@"When prompted, allow microphone access and use the shortcut again.")] componentsJoinedByString:@"\n\n"];
+ if(needsAccess)[a addButtonWithTitle:UI(@"Настроить ввод",@"Set up typing")];
+ [a addButtonWithTitle:UI(@"Закрыть",@"Close")];
  [NSApp activateIgnoringOtherApps:YES];
  if([a runModal]==NSAlertFirstButtonReturn&&needsAccess){
  AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES});
@@ -306,18 +361,33 @@ static void report(int code,const char *s){
  }
  return;
  }
- if(failed){failed=NO;[self show:UI(@"Микрофон недоступен", @"Microphone unavailable")];return;}
- BOOL unverified=live.appendOnly;
- BOOL inserted=streaming&&[live deliver:s final:YES];live=nil;
- if(inserted&&s.length&&!unverified){[self show:UI(@"Готово", @"Ready")];return;}
- if(!s.length){[self show:UI(@"Речь не распознана", @"No speech detected")];return;}
- NSPasteboard *p=NSPasteboard.generalPasteboard;[p prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];[p setString:s forType:NSPasteboardTypeString];[p setData:[NSData data] forType:@"org.nspasteboard.ConcealedType"];
- if(unverified&&inserted){[self show:UI(@"Ввод с клавиатуры · Копия в буфере", @"Typed · Copied to clipboard")];return;}
- [self show:streaming&&!AXIsProcessTrusted()?UI(@"Скопировано · Нужен Универсальный доступ", @"Copied · Accessibility access required"):UI(@"Скопировано", @"Copied")];
- if(!streaming&&flag(@"paste")&&AXIsProcessTrusted()&&target>0&&target==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier&&target!=getpid()){
- for(int i=0;i<2;i++){CGEventRef e=CGEventCreateKeyboardEvent(NULL,kVK_ANSI_V,!i);if(e){CGEventSetFlags(e,kCGEventFlagMaskCommand);CGEventPostToPid(target,e);CFRelease(e);}}
- [self show:UI(@"Готово", @"Ready")];
+ if(failed){failed=NO;[self showRU:@"Микрофон недоступен" en:@"Microphone unavailable"];return;}
+ Live *destination=live;
+ live=nil;
+ BOOL inserted=streaming&&[destination deliver:s final:YES];
+ BOOL unverified=destination.appendOnly;
+ if(inserted&&s.length&&!unverified){[self showRU:@"Готово" en:@"Ready"];return;}
+ if(!s.length){[self showRU:@"Речь не распознана" en:@"No speech detected"];return;}
+ BOOL paste=!streaming&&flag(@"paste")&&[destination canPaste];
+ if(paste)s=[destination spaced:s];
+ NSPasteboard *p=NSPasteboard.generalPasteboard;
+ NSInteger change=[p prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
+ if(![p setData:[NSData data] forType:@"org.nspasteboard.ConcealedType"]||
+    ![p setString:s forType:NSPasteboardTypeString]||p.changeCount!=change){
+  [self showRU:@"Не удалось скопировать" en:@"Couldn’t copy text"];
+  return;
  }
+ if(paste&&[destination canPaste]&&p.changeCount==change&&postKey(target,kVK_ANSI_V,kCGEventFlagMaskCommand,nil)){
+  [self showRU:@"Готово" en:@"Ready"];
+  return;
+ }
+ if(unverified&&inserted)[self showRU:@"Ввод с клавиатуры · Копия в буфере" en:@"Typed · Copied to clipboard"];
+ else [self showRU:@"Скопировано в буфер" en:@"Copied to clipboard"];
+ copied=YES;
+ [self refreshStatus];
+ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+  if(self->copied){self->copied=NO;[self refreshStatus];}
+ });
 }
 @end
 int main(){@autoreleasepool{[NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];app=[Menu new];NSApp.delegate=app;[NSApp run];}return 0;}

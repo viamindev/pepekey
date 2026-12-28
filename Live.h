@@ -22,7 +22,7 @@ static NSInteger caret(AXUIElementRef field){
 }
 static BOOL selectedRange(AXUIElementRef f,NSInteger start,NSUInteger length){
  id v=attr(f,kAXSelectedTextRangeAttribute);CFRange r;
- return v&&CFGetTypeID((__bridge CFTypeRef)v)==AXValueGetTypeID()&&AXValueGetValue((__bridge AXValueRef)v,kAXValueCFRangeType,&r)&&r.location==start&&r.length==length;
+ return v&&CFGetTypeID((__bridge CFTypeRef)v)==AXValueGetTypeID()&&AXValueGetValue((__bridge AXValueRef)v,kAXValueCFRangeType,&r)&&r.location==start&&r.length>=0&&(NSUInteger)r.length==length;
 }
 static NSUInteger commonPrefix(NSString *a,NSString *b){
  NSUInteger i=0;
@@ -30,12 +30,25 @@ static NSUInteger commonPrefix(NSString *a,NSString *b){
  if(i&&CFStringIsSurrogateHighCharacter([a characterAtIndex:i-1]))i--;
  return i;
 }
+// Keyboard events must never send Return into chat apps. Keep paragraph
+// boundaries equivalent to a single word separator when comparing drafts.
+static NSString *keyboardText(NSString *text){
+ if([text rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location==NSNotFound)return text;
+ NSArray *words=[text componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+ NSMutableArray *parts=[NSMutableArray array];
+ for(NSString *word in words){
+  for(NSString *part in [word componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet])
+   if(part.length)[parts addObject:part];
+ }
+ NSString *flat=[parts componentsJoinedByString:@" "];
+ return flat.length&&[text hasPrefix:@" "]?[@" " stringByAppendingString:flat]:flat;
+}
 @interface Live:NSObject
 @property(strong) id field;
 @property(copy) NSString *previous;
 @property NSInteger anchor;
 @property pid_t pid;
-@property BOOL keyboard;
+@property BOOL keyboard,needsSpace;
 @property BOOL selectable,appendOnly;
 @property(strong) id window;
 @property(copy) NSString *draft;
@@ -93,6 +106,11 @@ static BOOL postKey(pid_t pid,CGKeyCode code,CGEventFlags flags,NSString *text){
  if(!writable&&![@[@"AXTextField",@"AXTextArea",@"AXComboBox",@"AXSearchField"] containsObject:role]&&![attr(f,CFSTR("AXEditable")) boolValue])return nil;
  _window=attr(f,kAXWindowAttribute);
  _anchor=caret(f);
+ if(_anchor>0){
+  NSString *left=slice(f,_anchor-1,1);
+  _needsSpace=left.length&&([NSCharacterSet.alphanumericCharacterSet characterIsMember:[left characterAtIndex:0]]||
+    [@".,;:!?…)]}»" containsString:left]);
+ }
  if(_anchor<0){
  if(attr(f,kAXSelectedTextRangeAttribute)||[attr(f,kAXSelectedTextAttribute) length])return nil;
  _appendOnly=YES;
@@ -107,6 +125,11 @@ static BOOL postKey(pid_t pid,CGKeyCode code,CGEventFlags flags,NSString *text){
  if([attr(f,kAXSubroleAttribute) isEqual:(__bridge NSString*)kAXSecureTextFieldSubrole])return NO;
  if(_window&& ![_window isEqual:attr(f,kAXWindowAttribute)])return NO;
  return YES;
+}
+// Never paste into a new field or replace a selection made during dictation.
+-(BOOL)canPaste {
+ return AXIsProcessTrusted() && !_appendOnly && _anchor>=0 && [self stillFocused]
+     && caret((__bridge AXUIElementRef)_field)==_anchor;
 }
 -(BOOL)typeString:(NSString*)text{
  if(![self stillFocused])return NO;
@@ -132,12 +155,18 @@ static BOOL postKey(pid_t pid,CGKeyCode code,CGEventFlags flags,NSString *text){
  if(cut.location==NSNotFound||cut.location<=_previous.length)return YES;
  next=[text substringToIndex:cut.location];
  }
- if(![next hasPrefix:_previous])return !final;
+ if(_previous.length&&![next hasPrefix:_previous])return !final;
  if(![self typeString:[next substringFromIndex:_previous.length]])return NO;
  _previous=next;return YES;
 }
+-(NSString*)spaced:(NSString*)text {
+ if(_needsSpace&&text.length&&[NSCharacterSet.alphanumericCharacterSet characterIsMember:[text characterAtIndex:0]])
+  return [@" " stringByAppendingString:text];
+ return text;
+}
 -(BOOL)deliver:(NSString*)text final:(BOOL)final{
- if(_keyboard||_appendOnly)text=[[text componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet] componentsJoinedByString:@" "];
+ text=[self spaced:text];
+ if(_keyboard||_appendOnly)text=keyboardText(text);
  if(![self stillFocused])return NO;
  if(_appendOnly)return [self appendDraft:text final:final];
  return [self update:text];
@@ -148,7 +177,7 @@ static BOOL postKey(pid_t pid,CGKeyCode code,CGEventFlags flags,NSString *text){
  [text isEqualToString:slice(f,_anchor,text.length)];
 }
 -(BOOL)update:(NSString*)next{
- if(_keyboard)next=[[next componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet] componentsJoinedByString:@" "];
+ if(_keyboard)next=keyboardText(next);
  AXUIElementRef f=(__bridge AXUIElementRef)_field;
  if(![self matches:_previous])return NO;
  NSUInteger prefix=commonPrefix(_previous,next);
@@ -194,7 +223,9 @@ static BOOL postKey(pid_t pid,CGKeyCode code,CGEventFlags flags,NSString *text){
  }else return NO;
  }
  if(_keyboard){
- next=[[next componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet] componentsJoinedByString:@" "];
+ NSString *flat=keyboardText(next);
+ if(prefix&&(flat.length<prefix||![flat hasPrefix:[next substringToIndex:prefix]]))return NO;
+ next=flat;
  newTail=[next substringFromIndex:prefix];
  if(!oldTail.length&&![self matches:_previous])return NO;
  if(!newTail.length&&!postKey(_pid,kVK_Delete,0,nil))return NO;

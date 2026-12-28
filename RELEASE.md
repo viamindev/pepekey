@@ -1,13 +1,23 @@
-## VoxKey 1.4.1 · macOS 14+ · Apple Silicon
+## VoxKey 1.5.0 · macOS 14+ · Apple Silicon / Windows x64
 
-Новое в меню — «Язык интерфейса». Переключение между русским и английским не меняет язык диктовки.
+Новая лента реагирует на голос и учитывает настройку уменьшения движения. Для Windows распакуйте весь архив **VoxKey-1.5.0-windows-x64.zip** и запустите VoxKey.exe. Ctrl + Alt + Space начинает и останавливает диктовку. Версия экспериментальная, проверена через Wine.
 
-**Тестовый релиз.** Нет подписи Developer ID и нотариального заверения Apple. Gatekeeper может заблокировать запуск. Сборка из исходников описана в [BUILD.md](https://github.com/viamindev/voxkey/blob/v1.4.1/BUILD.md).
+**Тестовая сборка для Mac.** У приложения нет подписи Developer ID и нотариального заверения Apple. Gatekeeper может заблокировать запуск.
 
-Скачайте **VoxKey-1.4.1-arm64.zip**, распакуйте в «Программы» и откройте VoxKey. Модели внутри. Разрешите управление вводом и микрофон. По умолчанию удерживайте ⌃⌥Пробел. В меню доступны русский и английский языки, режим переключателя и фильтр «Фокус на голосе». Фильтр не отделяет одного человека от других говорящих.
+- В меню видны язык диктовки, режим записи и способ ввода. В разделе «Ввод» можно выбрать «Во время речи», «После записи» или «Только копировать».
+- Автовставка сверяет поле и положение курсора. Если проверка не прошла, текст остаётся в буфере обмена. При копировании на несколько секунд появляется значок буфера.
+- При смене языка интерфейса сохраняется статус приложения. VoxKey проверяет сочетания клавиш на конфликты с macOS.
 
-New in the menu — Interface language. Switch between English and Russian without changing dictation language.
+Распакуйте **VoxKey-1.5.0-arm64.zip** в «Программы». Разрешите микрофон. Для автоматического ввода понадобится «Универсальный доступ». После обновления может понадобиться заново добавить VoxKey в список разрешений. По умолчанию удерживайте ⌃⌥Пробел. Запись ограничена пятью минутами.
 
-**Preview build.** No Developer ID signature or Apple notarization. Gatekeeper may block launch. See [BUILD.md](https://github.com/viamindev/voxkey/blob/v1.4.1/BUILD.md) to build locally.
+## English
 
-Download **VoxKey-1.4.1-arm64.zip**, unzip into Applications and open VoxKey. Models are bundled. Allow Accessibility and microphone access. Hold ⌃⌥Space by default. Choose Russian or English, toggle mode and voice noise suppression from the menu bar. Noise suppression does not isolate a particular speaker.
+The new listening ribbon follows your voice and respects reduced motion. On Windows, extract **VoxKey-1.5.0-windows-x64.zip** and run VoxKey.exe. Ctrl + Alt + Space starts and stops dictation. This experimental Windows build was tested under Wine.
+
+**Mac preview.** No Developer ID signature or Apple notarization. Gatekeeper may block launch.
+
+- Check the dictation language, recording mode and output in the menu. Under Output, choose As you speak, Paste after recording or Clipboard only.
+- VoxKey checks the original field and cursor before pasting. If verification fails, the text stays on the clipboard. A clipboard icon briefly confirms copying.
+- Switching interface languages preserves the current status. VoxKey checks for conflicts with macOS shortcuts.
+
+Unzip **VoxKey-1.5.0-arm64.zip** into Applications. Allow microphone access. Automatic typing also requires Accessibility permission. You may need to remove and re-add VoxKey after updating. Hold ⌃⌥Space by default. Recordings stop after five minutes.
