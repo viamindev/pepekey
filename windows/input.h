@@ -8,6 +8,7 @@ typedef struct {
     HWND edit;
     IUIAutomationElement *uia;
     BOOL caret;
+    ULONGLONG replacingUntil;
 } Field;
 static Field field;
 static BOOL hasField(void) { return field.edit || field.uia; }
@@ -197,7 +198,13 @@ static Field inspectField(HWND h) {
         attr = rangeState(range);
         IUIAutomationTextRange_Release(range);
         if (!caret || attr == VALUE_READONLY) {
-            problem = !caret ? SELECTED : PROTECTED_FIELD;
+            problem = attr == VALUE_READONLY ? PROTECTED_FIELD : SELECTED;
+            // Some providers keep reporting our selection after SendInput.
+            // Never type over it. Only defer a decision for the same element.
+            BOOL same = FALSE;
+            if (problem == SELECTED && field.uia && GetTickCount64() < field.replacingUntil &&
+                SUCCEEDED(IUIAutomation_CompareElements(automation, field.uia, element, &same)) && same)
+                problem = BUSY;
             goto reject;
         }
     }
@@ -263,6 +270,8 @@ static BOOL sameField(void) {
     Field current = editable();
     BOOL same = FALSE;
     BOOL ok = compareFields(field, current, &same) && same && (!field.caret || current.caret);
+    if (ok)
+        field.replacingUntil = 0;
     if (!ok && problem == NO_PROBLEM)
         problem = same ? BUSY : MOVED;
     releaseField(&current);
@@ -300,7 +309,9 @@ static BOOL followField(void) {
     if (same) {
         BOOL usable = !field.caret || next.caret;
         releaseField(&next);
-        if (!usable)
+        if (usable)
+            field.replacingUntil = 0;
+        else
             problem = BUSY;
         return usable;
     }

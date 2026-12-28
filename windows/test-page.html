@@ -42,6 +42,9 @@
     }
   });
   document.addEventListener('paste', () => pastes++);
-  document.addEventListener('input', refresh);
+  document.addEventListener('input', () => {
+    if ((active.value ?? active.textContent) === 'Next!') next();
+    else refresh();
+  });
   window.addEventListener('load', next);
 </script>

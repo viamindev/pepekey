@@ -16,8 +16,8 @@
 // selection and keyboard write still goes through the real Chrome provider.
 static int failedReads, staleCaret;
 static DWORD delayedSelection;
-static ULONGLONG hideSelectionUntil;
-static BOOL delayCaret;
+static ULONGLONG hideSelectionUntil, staleUntil;
+static DWORD delayCaret;
 static HRESULT readRange(IUIAutomationTextRange *range, int limit, BSTR *text) {
     if (failedReads || GetTickCount64() < hideSelectionUntil) {
         if (failedReads)
@@ -38,16 +38,18 @@ static HRESULT selectRange(IUIAutomationTextRange *range) {
 static HRESULT compareEnds(IUIAutomationTextRange *a, enum TextPatternRangeEndpoint start,
                            IUIAutomationTextRange *b, enum TextPatternRangeEndpoint end, int *value) {
     HRESULT hr = IUIAutomationTextRange_CompareEndpoints(a, start, b, end, value);
-    if (SUCCEEDED(hr) && staleCaret && !*value) {
+    if (SUCCEEDED(hr) && (staleCaret || GetTickCount64() < staleUntil) && !*value) {
         *value = -1;
-        staleCaret--;
+        if (staleCaret)
+            staleCaret--;
     }
     return hr;
 }
 static UINT sendKeys(UINT n, INPUT *keys, int size) {
     UINT sent = SendInput(n, keys, size);
     if (sent && delayCaret && (keys[0].ki.dwFlags & KEYEVENTF_UNICODE)) {
-        delayCaret = FALSE;
+        staleUntil = GetTickCount64() + delayCaret;
+        delayCaret = 0;
         staleCaret = 2;
     }
     return sent;
@@ -293,12 +295,14 @@ static void run(int scenario) {
             }
             failedReads = 2;
             delayedSelection = 105;
-            delayCaret = TRUE;
+            delayCaret = scenario == 10 ? 425 : 15;
         }
         report(3, "Привет, мир");
         report(2, "Привет, мир сегодня");
         pump(50);
         assert(!failedReads && !delayedSelection && !delayCaret && !staleCaret);
+        if (browser)
+            assert(hasField() && typed && !wcscmp(typed, L"Привет, мир"));
         if (!contains(browser ? L"Привет, мир" : L"Привет мир")) {
             printf("Live input missing before the stop shortcut\n");
             failures++;
@@ -330,6 +334,32 @@ static void run(int scenario) {
         }
     }
 }
+// The web page focuses another field on the final input event. No retry
+// may send a duplicate into that field.
+static void moveAfterCorrection(void) {
+    useEngine = FALSE;
+    output = LIVE;
+    toggle = TRUE;
+    assert(bindKey(presets[0]));
+    reset();
+    finalText = "Next!";
+    tap(TRUE, TRUE, VK_SPACE);
+    pump(100);
+    assert(mic && hasField());
+    for (int i = 0; i < 3; i++)
+        draftText("Earlier draft");
+    assert(contains(L"Earlier"));
+    tap(TRUE, TRUE, VK_SPACE);
+    for (int i = 0; (mic || processing) && i < 180; i++)
+        pump(15);
+    assert(!mic && !processing && lastResult && !wcscmp(lastResult, L"Next!"));
+    sequence++;
+    assert(contains(L""));
+    pump(300);
+    assert(contains(L""));
+    puts("Chrome: focus moved immediately after replacement, new field untouched");
+}
+
 // Feed a known 16 kHz PCM stream to the production engine. The UI stays
 // responsive and must have typed live text before we request the final result.
 static void realSpeech(void) {
@@ -454,6 +484,8 @@ int main(int argc, char **argv) {
             run(i);
     printf("%s: %d / %d exact matches\n", argv[2], sequence - failures, sequence);
     realSpeech();
+    if (browser)
+        moveAfterCorrection();
     protectedInputs();
     DestroyWindow(window);
     IUIAutomation_Release(automation);

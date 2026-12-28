@@ -71,7 +71,7 @@ static BOOL waitForSelection(IUIAutomationTextRange *range, const wchar_t *old, 
 // SendInput queues events. Do not let the next preview mistake the selection
 // we just made for a new selection by the user. Never dispatch a second time.
 static BOOL waitForCaret(void) {
-    ULONGLONG until = GetTickCount64() + 300;
+    ULONGLONG until = GetTickCount64() + 80;
     for (;;) {
         if (sameField())
             return TRUE;
@@ -118,17 +118,23 @@ static BOOL reviseUIA(const wchar_t *next) {
         if (matches && sameField() && !modifiersHeld() && SUCCEEDED(IUIAutomationTextRange_Select(range))) {
             BOOL selected = waitForSelection(range, old, 220);
             if (selected && !modifiersHeld()) {
-                if (unicodeBatch(replacement, count))
-                    ok = waitForCaret();
-                else if (selectedOwnText(range, old))
-                    IUIAutomationTextRange_Select(caret);
-                if (!ok)
+                if (unicodeBatch(replacement, count)) {
+                    // Track the dispatched text even when the UIA snapshot
+                    // lags. Subsequent writes require a collapsed caret.
+                    field.replacingUntil = GetTickCount64() + 1200;
+                    ok = waitForCaret() || problem == BUSY;
+                } else {
+                    if (selectedOwnText(range, old))
+                        IUIAutomationTextRange_Select(caret);
                     problem = REFUSED;
+                }
             } else {
                 // Select may complete late. Undo only our exact verified span,
                 // and never send a delayed replacement after the deadline.
-                if (waitForSelection(range, old, 280) && SUCCEEDED(IUIAutomationTextRange_Select(caret)))
+                if (waitForSelection(range, old, 280) && SUCCEEDED(IUIAutomationTextRange_Select(caret))) {
+                    field.replacingUntil = GetTickCount64() + 1200;
                     waitForCaret();
+                }
                 problem = BUSY;
             }
         } else if (problem == NO_PROBLEM) {
