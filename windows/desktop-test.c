@@ -171,8 +171,8 @@ int main(int argc, char **argv) {
         }
         assert(drafts && lastResult && wcsstr(lastResult, lang ? L"Hello" : L"проверка"));
         size_t length = wcslen(lastResult);
-        wchar_t *actual = calloc(length + 1, sizeof(wchar_t));
-        assert(actual && GetWindowTextW(a, actual, (int)length + 1) == (int)length);
+        wchar_t *actual = calloc(length + 2, sizeof(wchar_t));
+        assert(actual && GetWindowTextW(a, actual, (int)length + 2) == (int)length);
         for (size_t i = 0; i < length; i++)
             assert(actual[i] == (lastResult[i] < 32 ? L' ' : lastResult[i]));
         if (longRun) {

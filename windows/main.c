@@ -287,9 +287,14 @@ static void result(int code, wchar_t *s) {
                    : UI("Речь не распознана. Проверьте язык диктовки и фокус на голосе.",
                         "No speech detected. Check dictation language and voice focus."),
                TRUE);
-    else if (output != COPY && hasField() && part && deliverText(window, part, shortcut) && !incomplete)
-        idle(FALSE);
-    else if (copyText(window, s))
+    else if (output != COPY && hasField() && part && deliverText(window, part, shortcut) && !incomplete) {
+        if (clipboardUsed)
+            status(UI("Вставка через Ctrl+V · Копия в буфере", "Ctrl+V sent · Copied to clipboard"), FALSE);
+        else
+            idle(FALSE);
+    } else if (clipboardUsed && (GetClipboardOwner() != window || GetClipboardSequenceNumber() != pasteSequence))
+        status(UI("Буфер изменился · Скопируйте текст из меню", "Clipboard changed · Copy text from menu"), TRUE);
+    else if (clipboardUsed || copyText(window, s))
         status(clipboardStatus(), output != COPY);
     else
         status(UI("Не удалось скопировать", "Could not copy text"), TRUE);

@@ -1,4 +1,4 @@
-// Only revise a native edit when the caret and our previous text still match.
+// Only revise an edit when the caret and our previous text still match.
 // Other providers are append-only. Never synthesize Return, backspaces or a blind paste.
 #include "../FieldBoundary.h"
 #include <initguid.h>
@@ -21,8 +21,9 @@ static DWORD targetPid;
 static ULONGLONG acquireUntil;
 typedef enum { NO_PROBLEM, BUSY, MOVED, PROTECTED_FIELD, SELECTED, REFUSED, HELD } InputProblem;
 static InputProblem problem;
-static wchar_t *typed, *draft, *boundary, *lastTranscript;
-static BOOL incomplete;
+static wchar_t *typed, *draft, *olderDraft, *boundary, *lastTranscript;
+static BOOL incomplete, clipboardUsed;
+static DWORD pasteSequence;
 static DWORD typedEnd = MAXDWORD;
 static void resetWords(void) {
     typedEnd = MAXDWORD;
@@ -30,6 +31,8 @@ static void resetWords(void) {
     typed = NULL;
     free(draft);
     draft = NULL;
+    free(olderDraft);
+    olderDraft = NULL;
 }
 
 enum { LIVE, AFTER, COPY };
@@ -40,7 +43,7 @@ static void clearTarget(void) {
     boundary = NULL;
     free(lastTranscript);
     lastTranscript = NULL;
-    incomplete = FALSE;
+    incomplete = clipboardUsed = FALSE;
     problem = NO_PROBLEM;
     pendingHost = NULL;
     targetPid = 0;
@@ -303,6 +306,7 @@ static BOOL modifiersHeld(void) {
             GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) &
            0x8000;
 }
+#include "uia-edit.h"
 static BOOL sendText(const wchar_t *text) {
     if (field.edit && *text) {
         DWORD before, after;
@@ -332,26 +336,14 @@ static BOOL sendText(const wchar_t *text) {
                 problem = BUSY;
             return FALSE;
         }
-        INPUT keys[64] = {0};
-        UINT n = 0;
-        while (*text && n < 62) {
-            wchar_t c = *text++;
-            keys[n].type = INPUT_KEYBOARD;
-            keys[n].ki.wScan = c < 32 ? L' ' : c;
-            keys[n].ki.dwFlags = KEYEVENTF_UNICODE;
-            keys[n + 1] = keys[n];
-            keys[n + 1].ki.dwFlags |= KEYEVENTF_KEYUP;
-            n += 2;
-            if (IS_HIGH_SURROGATE(c) && IS_LOW_SURROGATE(*text) && n == 62) {
-                text--;
-                n -= 2;
-                break;
-            }
-        }
-        if (SendInput(n, keys, sizeof(INPUT)) != n) {
+        size_t n = min(wcslen(text), 512);
+        if (IS_HIGH_SURROGATE(text[n - 1]) && IS_LOW_SURROGATE(text[n]))
+            n--;
+        if (!unicodeBatch(text, n)) {
             problem = REFUSED;
             return FALSE;
         }
+        text += n;
         started = TRUE;
     }
     return TRUE;
@@ -365,6 +357,8 @@ static BOOL writePart(const wchar_t *text) {
     size_t n = typed ? wcslen(typed) : 0;
     if (!n || !wcsncmp(typed, text, n))
         return sendText(text + n);
+    if (field.uia)
+        return reviseUIA(text);
     HWND h = field.edit;
     if (!h || typedEnd == MAXDWORD || typedEnd < n || !sameField() || !rangeMatches(h, typedEnd, typedEnd))
         return FALSE;
@@ -460,13 +454,17 @@ static void partial(wchar_t *text) {
     }
     free(lastTranscript);
     lastTranscript = copy;
-    if (!field.edit)
+    if (!field.edit && (!field.caret || modifiersHeld()))
         return;
     size_t cut = 0, previous = typed ? wcslen(typed) : 0;
-    for (size_t i = 0; draft && part[i] && draft[i] == part[i]; i++)
+    for (size_t i = 0; draft && part[i] && draft[i] == part[i]; i++) {
+        if (field.uia && (!olderDraft || olderDraft[i] != part[i]))
+            break;
         if (part[i] == L' ')
             cut = i;
-    free(draft);
+    }
+    free(olderDraft);
+    olderDraft = draft;
     draft = _wcsdup(part);
     if (cut <= previous)
         return;
@@ -476,12 +474,12 @@ static void partial(wchar_t *text) {
     typeDraft(next);
 }
 static void confirmed(const wchar_t *text) {
-    // UIA providers do not all allow a range to be replaced. Only append
-    // model commits there, never a repeated but still provisional word.
+    // A confirmed prefix can trail a recent preview. Never erase the
+    // preview after it simply because a sentence was committed.
     if (!followField() || !field.uia || modifiersHeld())
         return;
     const wchar_t *part = segment(text);
-    if (part && *part)
+    if (part && *part && (!typed || wcslen(part) > wcslen(typed)))
         typeDraft(singleLine(part));
 }
 static BOOL copyText(HWND owner, const wchar_t *text) {
@@ -517,9 +515,10 @@ static BOOL pasteFinal(HWND owner, const wchar_t *text) {
         return FALSE;
     if (!copyText(owner, text))
         return sendText(text);
-    DWORD seq = GetClipboardSequenceNumber();
+    clipboardUsed = TRUE;
+    pasteSequence = GetClipboardSequenceNumber();
     if (!sameField() || modifiersHeld() || GetClipboardOwner() != owner ||
-        GetClipboardSequenceNumber() != seq || GetForegroundWindow() != foreground)
+        GetClipboardSequenceNumber() != pasteSequence || GetForegroundWindow() != foreground)
         return FALSE;
     INPUT keys[4] = {0};
     for (int i = 0; i < 4; i++) {
@@ -528,7 +527,9 @@ static BOOL pasteFinal(HWND owner, const wchar_t *text) {
         keys[i].ki.dwFlags = i < 2 ? 0 : KEYEVENTF_KEYUP;
     }
     UINT n = SendInput(4, keys, sizeof(INPUT));
-    if (n && n < 4)
+    if (n == 2)
+        SendInput(2, &keys[2], sizeof(INPUT));
+    else if (n == 1 || n == 3)
         SendInput(1, &keys[3], sizeof(INPUT));
     return n == 4;
 }
@@ -538,9 +539,8 @@ static BOOL deliverText(HWND owner, const wchar_t *text, DWORD chord) {
     wchar_t *line = singleLine(text);
     if (!line)
         return FALSE;
-    BOOL ok = !typed && !boundary && chord != MAKELONG('V', MOD_CONTROL)
-                  ? pasteFinal(owner, line)
-                  : writePart(line);
+    BOOL ok = !typed && !boundary && chord != MAKELONG('V', MOD_CONTROL) ? pasteFinal(owner, line)
+                                                                         : writePart(line);
     free(line);
     return ok;
 }

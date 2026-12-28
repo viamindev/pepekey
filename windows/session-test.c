@@ -138,6 +138,54 @@ static void draftText(const char *text) {
     report(2, text);
     pump(35);
 }
+static BOOL clipboardMatches(const wchar_t *expected) {
+    for (int i = 0; i < 10; i++) {
+        if (OpenClipboard(window)) {
+            HANDLE data = GetClipboardData(CF_UNICODETEXT);
+            const wchar_t *text = data ? GlobalLock(data) : NULL;
+            BOOL matches = text && !wcscmp(text, expected);
+            if (text)
+                GlobalUnlock(data);
+            CloseClipboard();
+            return matches;
+        }
+        pump(10);
+    }
+    return FALSE;
+}
+static void protectedInputs(void) {
+    useEngine = FALSE;
+    output = LIVE;
+    toggle = TRUE;
+    assert(bindKey(presets[0]));
+    for (int i = 0; i < (browser ? 3 : 1); i++) {
+        sequence++;
+        if (browser)
+            tap(TRUE, FALSE, VK_F2);
+        else {
+            SendMessageW(edit, WM_SETTEXT, 0, (LPARAM)L"Keep me");
+            SendMessageW(edit, EM_SETSEL, 0, 4);
+        }
+        assert(contains(L"Keep me"));
+        finalText = "Safe fallback";
+        tap(TRUE, TRUE, VK_SPACE);
+        pump(150);
+        assert(mic);
+        draftText("Safe fallback");
+        draftText("Safe fallback");
+        draftText("Safe fallback");
+        report(3, "Safe fallback");
+        pump(100);
+        tap(TRUE, TRUE, VK_SPACE);
+        for (int j = 0; (mic || processing) && j < 180; j++)
+            pump(15);
+        pump(100);
+        assert(!mic && !processing);
+        assert(contains(L"Keep me") && clipboardMatches(L"Safe fallback"));
+    }
+    printf("%s: selected text%s protected, clipboard fallback OK\n", browser ? "Chrome" : "Notepad",
+           browser ? ", password and read-only input" : "");
+}
 static void run(int scenario) {
     reset();
     BOOL revised = scenario == 2, hold = scenario == 3;
@@ -164,6 +212,11 @@ static void run(int scenario) {
     draftText(first);
     draftText(first);
     draftText(first);
+    if (revised) {
+        printf("Revision in session %d: caret=%d, preview=%d\n", sequence, field.caret, !!typed);
+        if (!browser || field.caret)
+            assert(contains(L"Другой"));
+    }
     draftText("Привет мир сегодня");
     draftText("Привет мир сегодня");
     draftText("Привет мир сегодня");
@@ -186,6 +239,12 @@ static void run(int scenario) {
         pump(15);
     assert(!missFocus);
     assert(!mic && !processing && lastResult && !wcscmp(lastResult, L"Привет мир сегодня!"));
+    if (browser && output == AFTER) {
+        wchar_t title[256];
+        pump(100);
+        GetWindowTextW(app, title, ARRAYSIZE(title));
+        assert(wcsstr(title, L"-end-p1") && clipboardMatches(L"Привет мир сегодня!"));
+    }
     if (!contains(L"Привет мир сегодня!")) {
         failures++;
         printf("Failed %s, scenario %d, session %d\n", browser ? "browser" : "Notepad", scenario, sequence);
@@ -310,6 +369,7 @@ int main(int argc, char **argv) {
             run(i);
     printf("%s: %d / %d exact matches\n", argv[2], sequence - failures, sequence);
     realSpeech();
+    protectedInputs();
     DestroyWindow(window);
     IUIAutomation_Release(automation);
     CoUninitialize();

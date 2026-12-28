@@ -8,11 +8,14 @@
   const fields = document.querySelectorAll('input, textarea, div');
   let session = 0;
   let active;
+  let pastes = 0;
+  let safety = 0;
   function refresh() {
     const text = (active.value ?? active.textContent).replaceAll('\u00a0', ' ');
-    document.title = 'PepeQA-' + session + '-' + text + '-end';
+    document.title = 'PepeQA-' + session + '-' + text + '-end-p' + pastes;
   }
   function next() {
+    pastes = 0;
     active = fields[session++ % fields.length];
     if (active.isContentEditable) active.textContent = '';
     else active.value = '';
@@ -22,9 +25,23 @@
   document.addEventListener('keydown', e => {
     if (e.key === 'F2') {
       e.preventDefault();
-      next();
+      if (!e.ctrlKey) next();
+      else {
+        const input = document.createElement('input');
+        input.value = 'Keep me';
+        input.type = safety === 1 ? 'password' : 'text';
+        input.readOnly = safety === 2;
+        document.body.append(input);
+        input.focus();
+        if (!safety) input.setSelectionRange(0, 4);
+        active = input;
+        session++;
+        safety++;
+        refresh();
+      }
     }
   });
+  document.addEventListener('paste', () => pastes++);
   document.addEventListener('input', refresh);
   window.addEventListener('load', next);
 </script>
