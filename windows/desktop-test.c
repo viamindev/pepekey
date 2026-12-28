@@ -28,6 +28,29 @@ int main(int argc, char **argv) {
     assert(captureShortcut(&key) && candidate == VK_F7);
     SendMessageW(picker, WM_COMMAND, IDCANCEL, 0);
     assert(!picker && shortcut == MAKELONG('G', MOD_ALT | MOD_SHIFT));
+    // Redirect HKCU so persistence and upgrade tests cannot touch real shortcuts.
+    wchar_t temp[96];
+    swprintf(temp, 96, L"Software\\PepeKeyTest-%lu", GetCurrentProcessId());
+    HKEY root, prefs;
+    DWORD made, old = 2;
+    assert(!RegCreateKeyExW(HKEY_CURRENT_USER, temp, 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL,
+                            &root, &made));
+    assert(made == REG_CREATED_NEW_KEY);
+    assert(!RegOverridePredefKey(HKEY_CURRENT_USER, root));
+    assert(!RegCreateKeyExW(root, L"Software\\PepeKey", 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL,
+                            &prefs, NULL));
+    assert(!RegSetValueExW(prefs, L"Shortcut", 0, REG_DWORD, (BYTE *)&old, sizeof(old)));
+    settings(FALSE);
+    assert(shortcut == VK_F9);
+    shortcut = MAKELONG('J', MOD_CONTROL | MOD_SHIFT);
+    settings(TRUE);
+    shortcut = 0;
+    settings(FALSE);
+    assert(shortcut == MAKELONG('J', MOD_CONTROL | MOD_SHIFT));
+    RegCloseKey(prefs);
+    assert(!RegOverridePredefKey(HKEY_CURRENT_USER, NULL));
+    RegCloseKey(root);
+    RegDeleteTreeW(HKEY_CURRENT_USER, temp);
     foreground = CreateWindowW(L"STATIC", L"PepeKey test", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 30, 30, 410, 180,
                                NULL, NULL, GetModuleHandleW(NULL), NULL);
     SetForegroundWindow(foreground);

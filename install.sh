@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Download this script to inspect it, or pipe it to bash. Run with --source to build locally.
 set -euo pipefail
+install_pepekey() {
 version=1.5.4
 repo=https://github.com/viamindev/pepekey
 base="$repo/releases/download/v$version"
@@ -36,6 +37,7 @@ if [[ $suffix = arm64.zip ]]; then
   name=PepeKey.app
   pgrep -x PepeKey >/dev/null && fail 'Quit PepeKey from its menu, then run this command again.'
 else
+  PATH="$PATH:/usr/sbin:/sbin"
   parent="$HOME/.local/opt"; name=pepekey
   [[ ! -x /opt/pepekey/pepekey ]] || fail 'PepeKey is already installed via DEB. Use its built-in updater.'
   pgrep -u "$(id -u)" -x pepekey >/dev/null && fail 'Quit PepeKey first.'
@@ -91,3 +93,5 @@ printf '\n  %s✓   %sPepeKey installed%s\n  %s    %s%s\n\n' "$green" "$bold" "$
 if [[ ${PEPEKEY_NO_LAUNCH:-0} != 1 ]]; then
   if [[ $suffix = arm64.zip ]]; then open "$dest"; else nohup "$dest/pepekey" </dev/null >/dev/null 2>&1 & fi
 fi
+}
+install_pepekey "$@"

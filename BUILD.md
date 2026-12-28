@@ -35,7 +35,7 @@ During dictation, PepeKey checks the focused field and may read its contents to 
 
 ## Сборка
 
-На Mac с Apple Silicon установите Xcode Command Line Tools и стабильный Rust с Cargo. Запустите ./build.sh. Скрипт загрузит зависимости и модели, проверит их контрольные суммы и поместит архив в dist/. При работе приложения интернет не нужен. Управление вводом требует разрешения macOS. После обновления локальной сборки может понадобиться повторное добавление приложения в настройки доступа.
+На Mac с Apple Silicon установите Xcode Command Line Tools и стабильный Rust с Cargo. Запустите ./build.sh. Скрипт загрузит зависимости и модели, проверит их контрольные суммы и поместит архив в dist/. Для диктовки интернет не нужен. Проверка обновлений обращается к GitHub. Управление вводом требует разрешения macOS. После обновления локальной сборки может понадобиться повторное добавление приложения в настройки доступа.
 
 Для проверки правок PepeKey может читать содержимое активного поля. Если прямой ввод прервался, часть текста может остаться в поле, а полный результат заменит содержимое буфера обмена. Менеджеры буфера могут сохранить копию. «Фокус на голосе» снижает фоновый шум, но не распознаёт конкретного человека.
 
@@ -80,7 +80,7 @@ After building the app, run the following isolated UI test. It briefly registers
 
 The experimental GTK 3 client records through PulseAudio or the PulseAudio compatibility layer of PipeWire. It copies the full result to the clipboard when you stop. Automatic typing and live field switching are not implemented on Linux. Use the record button on Wayland or when the desktop reserves Ctrl + Alt + Space. You can also bind a desktop shortcut to `/opt/pepekey/pepekey --toggle` for the DEB installation.
 
-On Ubuntu 22.04 or newer, use the DEB with `sudo apt install ./PepeKey-1.5.3-linux-x86_64.deb`. For the TAR.GZ, install `libgtk-3-0 libkeybinder-3.0-0 pulseaudio-utils`, extract the archive and run `./pepekey/pepekey`. Keep the models directory next to the executable.
+On Ubuntu 22.04 or newer, use the DEB with `sudo apt install ./PepeKey-1.5.4-linux-x86_64.deb`. For the TAR.GZ, install `libgtk-3-0 libkeybinder-3.0-0 pulseaudio-utils`, extract the archive and run `./pepekey/pepekey`. Keep the models directory next to the executable.
 
 For a native build, use Rust stable and Cargo, curl, a C compiler, pkg-config, dpkg-dev, libgtk-3-dev and libkeybinder-3.0-dev. Run `./build-linux.sh`. The Linux workflow compares the installed package against the extracted tarball and uses a synthetic voice on a PulseAudio monitor in Xvfb.
 
@@ -91,3 +91,28 @@ Run after ./build.sh. This test feeds partial and final results to the real deli
     clang -O2 -Wall -fobjc-arc macos/SessionSwitch.m target/release/libpepekey.a -framework Cocoa -framework WebKit -framework AVFoundation -framework Carbon -framework AudioToolbox -framework ApplicationServices -o target/SessionSwitch
     target/SessionSwitch
     WEB_TEST=1 target/SessionSwitch
+
+
+## Source install
+
+Review the [Bash](install.sh) or [PowerShell](install.ps1) script first. Both retrieve the numbered Git tag for local builds. Quit PepeKey before installing. The fast commands in the README use prebuilt packages and check SHA-256. Local builds require Git, Rust with Cargo and the platform tools above. Internet access is needed for dependencies and models.
+
+Для сборки у себя установите Git, Rust и инструменты сборки для своей платформы. На Mac нужны Xcode Command Line Tools. Для Linux установите зависимости из раздела Linux, включая инструменты упаковки DEB. На Windows нужен rustup. Скрипт проверяет контрольную сумму LLVM-MinGW перед распаковкой, если подходящий компилятор отсутствует.
+
+**macOS and Linux**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/viamindev/pepekey/main/install.sh | bash -s -- --source
+```
+
+**Windows PowerShell**
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/viamindev/pepekey/main/install.ps1))) -Source
+```
+
+The Windows source command installs to `%LOCALAPPDATA%\Programs\PepeKey-Source`. Build from a checkout with `./windows/build.ps1`. Add `-DesktopTest` on an isolated desktop to test the shortcut dialog, persisted preferences, focus changes and native controls. The optional Windows test executable takes a models directory and a WAV fixture directory for offline recognition into an Edit control.
+
+### Signed updates
+
+Keep the Ed25519 signing key outside the checkout. The client pins the public key in `src/updates.pub`. Only the release machine needs the private key. With OpenSSL 3, set `OPENSSL` to its executable and `PEPEKEY_UPDATE_KEY` to the private key file. Place all five verified packages and their SHA-256 files in `dist/`, run `scripts/sign-updates.sh` and then `cargo test --release update::tests::check_distribution -- --ignored`. Attach `dist/updates.txt` alongside the packages before marking the release Latest. Run `cargo test --release update::tests::published_catalogue -- --ignored` after publication. This signature protects in-app updates and is independent of Authenticode and Apple Developer ID.

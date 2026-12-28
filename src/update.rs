@@ -250,12 +250,56 @@ fn apply(exe: &Path, package: &Path) -> Result<()> {
     }
     // NSIS requires /D to be the last argument, unquoted even with spaces.
     Command::new(package)
+        .env(
+            "PEPEKEY_UPDATE_TEMP",
+            package
+                .parent()
+                .and_then(Path::file_name)
+                .ok_or("temporary folder")?,
+        )
         .args(["/S", "/UPDATE"])
         .raw_arg(format!("/D={folder}"))
         .spawn()?;
     Ok(())
 }
+// The NSIS child holds its own image open. Its relaunched app can remove
+// exactly that image after Setup exits, without recursively deleting anything.
+#[cfg(windows)]
+fn clean_setup() {
+    let Ok(name) = std::env::var("PEPEKEY_UPDATE_TEMP") else {
+        return;
+    };
+    if !name.starts_with("PepeKey-")
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+    {
+        return;
+    }
+    let dir = std::env::temp_dir().join(name);
+    if dir
+        .symlink_metadata()
+        .map_or(true, |m| !m.is_dir() || m.is_symlink())
+    {
+        return;
+    }
+    let setup = dir.join(format!("PepeKey-{CURRENT}-windows-x64-setup.exe"));
+    for _ in 0..15 {
+        match fs::remove_file(&setup) {
+            Ok(()) => {
+                let _ = fs::remove_dir(&dir);
+                return;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                std::thread::sleep(std::time::Duration::from_millis(200))
+            }
+            _ => return,
+        }
+    }
+}
 fn perform(requested: u32) -> Result<i32> {
+    #[cfg(windows)]
+    clean_setup();
     let exe = std::env::current_exe()?;
     let dir = tempfile::Builder::new().prefix("PepeKey-").tempdir()?;
     let catalogue = dir.path().join("updates.txt");
@@ -326,6 +370,28 @@ pub extern "C" fn update_pepekey(requested: u32, notify: extern "C" fn(i32)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires a complete signed release in dist"]
+    fn check_distribution() {
+        let data = fs::read_to_string("dist/updates.txt").unwrap();
+        for kind in [
+            "arm64.zip",
+            "windows-x64.zip",
+            "windows-x64-setup.exe",
+            "linux-x86_64.deb",
+            "linux-x86_64.tar.gz",
+        ] {
+            let item = verify(&data, hex(KEY.trim()).unwrap(), kind).unwrap();
+            assert_eq!(item.tag, CURRENT);
+            let digest = Sha256::digest(fs::read(Path::new("dist").join(&item.file)).unwrap());
+            assert_eq!(digest[..], item.hash);
+        }
+    }
+    #[test]
+    #[ignore = "requires GitHub Latest to match this build"]
+    fn published_catalogue() {
+        assert_eq!(perform(0).unwrap(), 0);
+    }
     #[test]
     fn versions() {
         assert!(version("1.11.0") > version("1.9.9"));

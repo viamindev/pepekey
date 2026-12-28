@@ -51,10 +51,8 @@ static BOOL insertionPoint(HWND edit, DWORD *pos) {
         *pos = start;
     return TRUE;
 }
-static BOOL standardEdit(HWND h) {
-    wchar_t kind[64];
-    return GetClassNameW(h, kind, ARRAYSIZE(kind)) &&
-           (!_wcsicmp(kind, L"Edit") || !_wcsicmp(kind, L"RichEdit") || !_wcsicmp(kind, L"RichEdit20W") ||
+static BOOL standardEdit(const wchar_t *kind) {
+    return (!_wcsicmp(kind, L"Edit") || !_wcsicmp(kind, L"RichEdit") || !_wcsicmp(kind, L"RichEdit20W") ||
             !_wcsicmp(kind, L"RichEdit50W") || !_wcsicmp(kind, L"RichEditD2DPT") ||
             !_wcsicmp(kind, L"RichEditD2D"));
 }
@@ -80,10 +78,12 @@ static Field editable(void) {
         GetAncestor(info.hwndFocus, GA_ROOT) != foreground)
         return none;
     HWND h = info.hwndFocus;
-    if (standardEdit(h)) {
+    wchar_t kind[64];
+    if (GetClassNameW(h, kind, ARRAYSIZE(kind)) && standardEdit(kind)) {
         DWORD_PTR mask = 1;
         if (!IsWindowEnabled(h) || !IsWindowVisible(h) ||
-            (GetWindowLongPtrW(h, GWL_STYLE) & (ES_PASSWORD | ES_READONLY | ES_NUMBER)) ||
+            (GetWindowLongPtrW(h, GWL_STYLE) & (ES_PASSWORD | ES_READONLY)) ||
+            (!_wcsicmp(kind, L"Edit") && (GetWindowLongPtrW(h, GWL_STYLE) & ES_NUMBER)) ||
             !editMessage(h, EM_GETPASSWORDCHAR, 0, 0, &mask) || mask || !insertionPoint(h, NULL))
             return none;
         return (Field){.edit = h};

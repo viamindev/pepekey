@@ -90,7 +90,7 @@ static void updateReport(int code){
  manualCheck=manual;
  if(installing){
   if(key){UnregisterEventHotKey(key);key=NULL;}
-  [self showRU:@"Устанавливаю обновление…" en:@"Installing update…"];
+  [self refreshStatus];
  }
  update_pepekey(installing?available:0,updateReport);
 }
@@ -98,9 +98,9 @@ static void updateReport(int code){
  if(code==-2){[NSApp terminate:nil];return;}
  if(installing){
   [self bind:[D integerForKey:@"code"] mods:[D integerForKey:@"mods"]];
-  [self showRU:@"Готово" en:@"Ready"];
  }
  checking=installing=NO;
+ [self refreshStatus];
  available=code;
  if(!manualCheck||mic||busy||waiting)return;
  NSAlert *alert=[NSAlert new];
@@ -148,6 +148,7 @@ static void updateReport(int code){
  [self refreshStatus];
 }
 -(NSString*)statusText {
+ if(installing)return UI(@"Устанавливаю обновление…",@"Installing update…");
  NSString *status=UI(noteRU,noteEN);
  if(!testing&&ready&&!busy&&!mic&&!waiting){
   AVAuthorizationStatus access=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];

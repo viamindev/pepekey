@@ -35,7 +35,7 @@ static void settings(BOOL save);
 static void idle(BOOL notify);
 #include "hotkey.h"
 static void settings(BOOL save) {
-    DWORD preset = 0;
+    DWORD preset = 0, chord = save ? shortcut : 0;
     HKEY key;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\PepeKey", 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &key,
                         NULL))
@@ -46,7 +46,7 @@ static void settings(BOOL save) {
     } entries[] = {{L"RussianUI", &ru, 1},    {L"English", &en, 1},
                    {L"Toggle", &toggle, 1},   {L"Focus", &focus, 1},
                    {L"Sound", &sound, 1},     {L"Output", &output, COPY},
-                   {L"Shortcut", &preset, 2}, {L"ShortcutChord", &shortcut, 0xffffffff}};
+                   {L"Shortcut", &preset, 2}, {L"ShortcutChord", &chord, 0xffffffff}};
     for (size_t i = 0; i < ARRAYSIZE(entries); i++) {
         DWORD n = sizeof(DWORD), v;
         if (save && entries[i].value == &preset)
@@ -57,10 +57,8 @@ static void settings(BOOL save) {
                  v <= entries[i].max)
             *entries[i].value = v;
     }
-    if (!save && !validShortcut(shortcut))
-        shortcut = presets[preset];
-    if (save)
-        RegDeleteValueW(key, L"Shortcut");
+    if (!save)
+        shortcut = validShortcut(chord) ? chord : presets[preset];
     RegCloseKey(key);
 }
 static void status(const wchar_t *s, BOOL notify) {
