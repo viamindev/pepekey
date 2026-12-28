@@ -11,6 +11,7 @@ res="$app/Contents/Resources"
 mkdir -p "$app/Contents/MacOS" "$res/models"
 plutil -lint Info.plist
 cp Info.plist "$app/Contents/"
+cp -R en.lproj ru.lproj "$res/"
 cp LICENSE LICENSE-nnnoiseless NOTICE.md THIRD-PARTY.txt "$res/"
 for name in en-ru-uk.tzf.gz silero_vad.onnx.gz tinypar.tpar.gz; do
  cp "models/$name" "$res/models/"
