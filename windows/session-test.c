@@ -15,7 +15,7 @@
 // Inject only failures and stale UIA observations. Every successful read,
 // selection and keyboard write still goes through the real Chrome provider.
 static int failedReads, staleCaret;
-static DWORD delayedSelection;
+static DWORD delayedSelection, delayedRestore;
 static ULONGLONG hideSelectionUntil, staleUntil;
 static DWORD delayCaret;
 static BOOL hideCaret;
@@ -40,6 +40,9 @@ static HRESULT selectRange(IUIAutomationTextRange *range) {
     if (SUCCEEDED(hr) && delayedSelection) {
         hideSelectionUntil = GetTickCount64() + delayedSelection;
         delayedSelection = 0;
+    } else if (SUCCEEDED(hr) && delayedRestore) {
+        staleUntil = GetTickCount64() + delayedRestore;
+        delayedRestore = 0;
     }
     return hr;
 }
@@ -303,9 +306,10 @@ static void run(int scenario) {
             if (scenario == 10) {
                 // Late selection must be collapsed without rewriting the text.
                 delayedSelection = 325;
+                delayedRestore = 325;
                 report(3, "Привет, мир");
                 pump(50);
-                assert(!delayedSelection && sameField() && contains(L"Привет мир"));
+                assert(!delayedSelection && !delayedRestore && sameField() && contains(L"Привет мир"));
             }
             failedReads = 2;
             delayedSelection = 105;
@@ -391,10 +395,10 @@ static void refusedCorrection(void) {
     for (int i = 0; (mic || processing) && i < 180; i++)
         pump(15);
     assert(!mic && !processing && contains(L"Unchanged") && clipboardMatches(L"Blocked replacement"));
-    Field after = editable();
-    assert(after.uia && after.caret);
-    releaseField(&after);
-    puts("Chrome: page canceled beforeinput, no remaining selection, full transcript copied");
+    assert(wcsstr(tray.szTip, L"Check selection"));
+    pump(200);
+    assert(contains(L"Unchanged"));
+    puts("Chrome: page canceled beforeinput, no replay, check-selection warning and full transcript copied");
 }
 
 static void switchUnconfirmed(void) {
@@ -404,13 +408,17 @@ static void switchUnconfirmed(void) {
     assert(bindKey(presets[0]));
     reset();
     hideCaret = TRUE;
-    finalText = "Private words Public words";
+    finalText = "Private words hidden Public words";
     tap(TRUE, TRUE, VK_SPACE);
     pump(100);
     assert(mic && field.uia && !field.caret);
     for (int i = 0; i < 3; i++)
         draftText("Private words");
     assert(!typed && lastTranscript && contains(L""));
+    missFocus = 2;
+    draftText("Private words hidden");
+    assert(!missFocus && hasField() && !typed && lastTranscript &&
+           !wcscmp(lastTranscript, L"Private words hidden"));
     hideCaret = FALSE;
     reset();
     for (int i = 0; i < 3; i++)
@@ -420,7 +428,7 @@ static void switchUnconfirmed(void) {
     for (int i = 0; (mic || processing) && i < 180; i++)
         pump(15);
     assert(!mic && !processing && contains(L"Public words"));
-    assert(clipboardMatches(L"Private words Public words"));
+    assert(clipboardMatches(L"Private words hidden Public words"));
     puts("Chrome: draft stayed out of the next field, full transcript copied");
 }
 

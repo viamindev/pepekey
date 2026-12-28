@@ -246,6 +246,8 @@ static const wchar_t *clipboardStatus(void) {
         return UI("Поле недоступно · Текст в буфере", "Field unavailable · Copied to clipboard");
     case HELD:
         return UI("Клавиши зажаты · Текст в буфере", "Keys still held · Copied to clipboard");
+    case UNCONFIRMED:
+        return UI("Проверьте выделение · Полный текст в буфере", "Check selection · Full text copied");
     default:
         return UI("Проверьте поле · Полный текст в буфере", "Check the field · Full text copied");
     }

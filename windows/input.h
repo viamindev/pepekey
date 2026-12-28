@@ -19,7 +19,7 @@ static void releaseField(Field *target) {
 static HWND foreground, pendingHost;
 static DWORD targetPid;
 static ULONGLONG acquireUntil;
-typedef enum { NO_PROBLEM, BUSY, MOVED, PROTECTED_FIELD, SELECTED, REFUSED, HELD } InputProblem;
+typedef enum { NO_PROBLEM, BUSY, MOVED, PROTECTED_FIELD, SELECTED, REFUSED, HELD, UNCONFIRMED } InputProblem;
 static InputProblem problem;
 static wchar_t *typed, *draft, *olderDraft, *boundary, *lastTranscript;
 static BOOL incomplete, clipboardUsed;
@@ -353,7 +353,7 @@ static BOOL sendText(const wchar_t *text) {
         size_t n = min(wcslen(text), 512);
         if (IS_HIGH_SURROGATE(text[n - 1]) && IS_LOW_SURROGATE(text[n]))
             n--;
-        if (!unicodeBatch(text, n)) {
+        if (!unicodeBatch(text, n, NULL)) {
             problem = REFUSED;
             return FALSE;
         }
@@ -455,19 +455,25 @@ static void typeDraft(wchar_t *next) {
     free(typed);
     typed = next;
 }
+static BOOL rememberTranscript(const wchar_t *text) {
+    wchar_t *copy = _wcsdup(text);
+    if (!copy) {
+        stopTyping(REFUSED);
+        return FALSE;
+    }
+    free(lastTranscript);
+    lastTranscript = copy;
+    return TRUE;
+}
 static void partial(wchar_t *text) {
-    if (!followField())
+    // Take the boundary before updating the snapshot. Include words heard
+    // during a transient focus failure even if we cannot display them yet.
+    BOOL readyToType = followField();
+    if (!hasField() || !rememberTranscript(text) || !readyToType)
         return;
     const wchar_t *part = segment(text);
     if (!part)
         return;
-    wchar_t *copy = _wcsdup(text);
-    if (!copy) {
-        stopTyping(REFUSED);
-        return;
-    }
-    free(lastTranscript);
-    lastTranscript = copy;
     if (!field.edit && (!field.caret || modifiersHeld()))
         return;
     size_t cut = 0, previous = typed ? wcslen(typed) : 0;
@@ -492,7 +498,10 @@ static void partial(wchar_t *text) {
 static void confirmed(const wchar_t *text) {
     // A confirmed prefix can trail a recent preview. Never erase the
     // preview after it simply because a sentence was committed.
-    if (!followField() || !field.uia || modifiersHeld())
+    BOOL readyToType = followField();
+    if (hasField() && (!lastTranscript || wcslen(text) > wcslen(lastTranscript)) && !rememberTranscript(text))
+        return;
+    if (!readyToType || !field.uia || modifiersHeld())
         return;
     const wchar_t *part = segment(text);
     if (!part || !*part)

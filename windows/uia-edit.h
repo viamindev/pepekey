@@ -1,6 +1,8 @@
 // Some web editors expose the caret and support selecting a known text range.
 // Keep speculative edits local to that range. Other editors get frozen speech.
-static BOOL unicodeBatch(const wchar_t *s, size_t count) {
+static BOOL unicodeBatch(const wchar_t *s, size_t count, BOOL *dispatched) {
+    if (dispatched)
+        *dispatched = FALSE;
     if (!count || count > 512 || modifiersHeld() || GetForegroundWindow() != foreground)
         return FALSE;
     INPUT *keys = calloc(count * 2, sizeof(INPUT));
@@ -15,6 +17,8 @@ static BOOL unicodeBatch(const wchar_t *s, size_t count) {
         k[1].ki.dwFlags |= KEYEVENTF_KEYUP;
     }
     UINT n = SendInput((UINT)(count * 2), keys, sizeof(INPUT));
+    if (dispatched)
+        *dispatched = n != 0;
     if (n % 2)
         SendInput(1, &keys[n], sizeof(INPUT));
     free(keys);
@@ -131,18 +135,24 @@ static BOOL reviseUIA(const wchar_t *next) {
         if (matches && sameField() && !modifiersHeld() && SUCCEEDED(IUIAutomationTextRange_Select(range))) {
             BOOL selected = waitForSelection(range, old, 220);
             if (selected && !modifiersHeld()) {
-                ok = unicodeBatch(replacement, count) && waitForCaret(replacement, 650);
+                BOOL dispatched;
+                ok = unicodeBatch(replacement, count, &dispatched) && waitForCaret(replacement, 800);
                 if (!ok) {
-                    InputProblem reason = problem;
-                    if (selectedOwnText(range, old) && SUCCEEDED(IUIAutomationTextRange_Select(caret)))
-                        waitForCaret(NULL, 120);
-                    problem = (reason == MOVED || reason == PROTECTED_FIELD) ? reason : REFUSED;
+                    // A timeout cannot cancel queued keyboard input. Moving the
+                    // caret now could turn a delayed replacement into an append.
+                    if (!dispatched) {
+                        if (selectedOwnText(range, old) && SUCCEEDED(IUIAutomationTextRange_Select(caret)))
+                            waitForCaret(NULL, 650);
+                        problem = REFUSED;
+                    } else if (problem != MOVED && problem != PROTECTED_FIELD) {
+                        problem = UNCONFIRMED;
+                    }
                 }
             } else {
                 // Select may complete late. Undo only our exact verified span,
                 // and never send a delayed replacement after the deadline.
                 if (waitForSelection(range, old, 280) && SUCCEEDED(IUIAutomationTextRange_Select(caret)))
-                    waitForCaret(NULL, 120);
+                    waitForCaret(NULL, 650);
                 problem = BUSY;
             }
         } else if (problem == NO_PROBLEM) {
