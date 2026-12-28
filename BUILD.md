@@ -8,8 +8,13 @@ The first build fetches Cargo.lock dependencies and three pinned files from the 
 
 ## Verification
 
+The indicator test simulates voice and silence, checks key timing and switches between Pepe and Wave. It does not open the microphone.
+
+    clang -O2 -fobjc-arc macos/PepeTest.m -framework Cocoa -o target/PepeTest
+    target/PepeTest
+
     cargo test --release --locked
-    clang -fobjc-arc FieldTest.m -framework WebKit -framework Cocoa -framework Carbon -framework ApplicationServices -framework AVFoundation -o target/FieldTest
+    clang -fobjc-arc macos/FieldTest.m -framework WebKit -framework Cocoa -framework Carbon -framework ApplicationServices -framework AVFoundation -o target/FieldTest
     target/FieldTest
     WEB_TEST=1 target/FieldTest
 
@@ -66,7 +71,7 @@ The paced run delivers a block every 40 ms, with a shorter final block. Across t
 
 After building the app, run the following isolated UI test. It briefly registers Control–Command–Space and Control–Option–Shift–V and requires both shortcuts to be available. It uses its own preferences and never opens the microphone.
 
-    clang -fobjc-arc ShortcutTest.m target/release/libvoxkey.a -framework Cocoa -framework AVFoundation -framework Carbon -framework AudioToolbox -framework ApplicationServices -o target/ShortcutTest
+    clang -fobjc-arc macos/ShortcutTest.m target/release/libvoxkey.a -framework Cocoa -framework AVFoundation -framework Carbon -framework AudioToolbox -framework ApplicationServices -o target/ShortcutTest
     target/ShortcutTest
 
 ## Linux x86-64
@@ -81,6 +86,6 @@ For a native build, use Rust stable and Cargo, curl, a C compiler, pkg-config, d
 
 Run after ./build.sh. This test feeds partial and final results to the real delivery code and uses two isolated fields and a private pasteboard. Keep the fixture in front.
 
-    clang -O2 -Wall -fobjc-arc SessionSwitch.m target/release/libvoxkey.a -framework Cocoa -framework WebKit -framework AVFoundation -framework Carbon -framework AudioToolbox -framework ApplicationServices -o target/SessionSwitch
+    clang -O2 -Wall -fobjc-arc macos/SessionSwitch.m target/release/libvoxkey.a -framework Cocoa -framework WebKit -framework AVFoundation -framework Carbon -framework AudioToolbox -framework ApplicationServices -o target/SessionSwitch
     target/SessionSwitch
     WEB_TEST=1 target/SessionSwitch

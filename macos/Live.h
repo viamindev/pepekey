@@ -1,4 +1,4 @@
-#import "FieldBoundary.h"
+#import "../FieldBoundary.h"
 // Access only the focused field and the range written during this session.
 static id attr(AXUIElementRef element,CFStringRef name){
  CFTypeRef value=NULL;

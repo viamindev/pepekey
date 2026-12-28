@@ -170,6 +170,9 @@ static void report(int code,const char *s){
         labels:@[UI(@"Во время речи",@"As you speak"),UI(@"После записи",@"Paste after recording"),UI(@"Только копировать",@"Clipboard only")]
           tags:@[@8,@7,@18] selected:flag(@"live")?8:flag(@"paste")?7:18];
  [m addItem:NSMenuItem.separatorItem];
+ [self choices:UI(@"Индикатор",@"Indicator") icon:@"eye" tag:23
+        labels:@[UI(@"Пепе",@"Pepe"),UI(@"Волна",@"Wave")]
+          tags:@[@24,@25] selected:flag(@"ribbonIndicator")?25:24];
  [self row:UI(@"Фокус на голосе",@"Voice focus") tag:13 icon:nil].state=flag(@"focus");
  [self row:UI(@"Звуковые сигналы",@"Sound cues") tag:6 icon:nil].state=flag(@"sound");
  [self row:UI(@"Проверить звук",@"Test sound") tag:11 icon:@"speaker.wave.2"];
@@ -191,6 +194,7 @@ static void report(int code,const char *s){
  case 1:case 2:[D setBool:i.tag==2 forKey:@"en"];break;
  case 3:case 4:[D setBool:i.tag==4 forKey:@"toggle"];break;
  case 5:[self shortcut];break;
+ case 24:case 25:[D setBool:i.tag==25 forKey:@"ribbonIndicator"];break;
  case 13:[D setBool:!flag(@"focus") forKey:@"focus"];break;
  case 6:[D setBool:!flag(@"sound") forKey:@"sound"];break;
  case 11:{
@@ -311,7 +315,7 @@ static void report(int code,const char *s){
  [self selectRow:item];[self menuNeedsUpdate:tray.menu];
  BOOL ru=choice.integerValue==16;
  if(![tray.menu.itemArray.firstObject.title isEqual:ru?@"VoxKey · Микрофон недоступен":@"VoxKey · Microphone unavailable"])exit(23);
- for(NSNumber *tag in @[@15,@20,@21,@22]){
+ for(NSNumber *tag in @[@15,@20,@21,@22,@23]){
   NSMenu *choices=[tray.menu itemWithTag:tag.integerValue].submenu;
   NSInteger checked=0;
   for(NSMenuItem *choice in choices.itemArray)checked+=choice.state==NSControlStateValueOn;

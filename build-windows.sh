@@ -16,7 +16,10 @@ mkdir -p "$app/models"
  "target/$triple/release/libvoxkey.a" -lwinmm -lshell32 -loleaut32 -lgdi32 -lole32 -ladvapi32 \
  -lkernel32 -lntdll -luserenv -lws2_32 -ldbghelp -lsynchronization -o "$app/VoxKey.exe"
 while read -r hash file; do cp "models/$file" "$app/models/"; done < models.sha256
-cp LICENSE LICENSE-nnnoiseless NOTICE.md THIRD-PARTY.txt README.md "$app/"
+cp LICENSE LICENSE-nnnoiseless NOTICE.md THIRD-PARTY.txt "$app/"
+# Ship the offline guide. The repository landing page relies on GitHub assets.
+sed -e 's|(\.\./BUILD.md|(https://github.com/viamindev/pepekey/blob/main/BUILD.md|g' \
+    -e 's|(\.\./LICENSE)|(LICENSE)|g' docs/guide.md > "$app/README.md"
 version=$(awk -F'"' '/^version/{print $2; exit}' Cargo.toml)
 archive="VoxKey-$version-windows-x64.zip"
 (cd "$tmp"; zip -qr "$archive" VoxKey)
