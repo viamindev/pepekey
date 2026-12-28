@@ -29,6 +29,7 @@ jobs:
           $version = ((Get-Content Cargo.toml | Select-String '^version=') -split '"')[1]
           $payload = "$PWD\target\portable\PepeKey"
           $setup = "$PWD\target\setup.exe"
+          if (!(Test-Path "$payload\PepeKey.exe")) { throw "Missing application in $payload" }
           & $nsis /V2 "/DVERSION=$version" "/DPAYLOAD=$payload" "/DSETUP=$setup" /DSIZE_KB=40000 windows/setup.nsi
           if ($LASTEXITCODE) { throw 'NSIS build failed' }
           function Run-Setup([string]$Options) {

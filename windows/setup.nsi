@@ -99,14 +99,16 @@ Section "PepeKey"
  SetShellVarContext current
  SetRegView 64
  SetOutPath "$INSTDIR"
- File "${PAYLOAD}/PepeKey.exe"
- File "${PAYLOAD}/LICENSE"
- File "${PAYLOAD}/LICENSE-nnnoiseless"
- File "${PAYLOAD}/NOTICE.md"
- File "${PAYLOAD}/README.md"
- File "${PAYLOAD}/THIRD-PARTY.txt"
+ !cd "${PAYLOAD}"
+ File "PepeKey.exe"
+ File "LICENSE"
+ File "LICENSE-nnnoiseless"
+ File "NOTICE.md"
+ File "README.md"
+ File "THIRD-PARTY.txt"
  SetOutPath "$INSTDIR\models"
- File "${PAYLOAD}/models/*.gz"
+ !cd models
+ File "*.gz"
  SetOutPath "$INSTDIR"
  ${If} $Portable != 1
  WriteUninstaller "$INSTDIR\Uninstall.exe"
