@@ -16,23 +16,23 @@
 
 ## English
 
-**Minimalist voice typing.** On Mac and Windows, press one shortcut and speak directly into the active field. On Linux, PepeKey copies the text to your clipboard.
+**Minimalist voice typing.** One shortcut puts your words right at the cursor on macOS and Windows. On Linux, the text goes to your clipboard.
 
 **Why choose PepeKey over cloud dictation?** Your voice stays on your computer. Dictate offline with no account, subscription or time limit.
 
 ## Русский
 
-**Минимум интерфейса, одна горячая клавиша.** На Mac и Windows просто нажмите сочетание и говорите — текст появится у курсора. На Linux результат попадёт в буфер обмена.
+**Минимум интерфейса, одна горячая клавиша.** На Mac и Windows текст появляется у курсора, пока вы говорите. На Linux он попадает в буфер обмена.
 
-**Чем удобнее облачной диктовки?** **Меньше 38 МБ** вместе с моделями. PepeKey распознаёт русскую и английскую речь на вашем компьютере, даже без интернета. Без регистрации, подписки и лимита минут.
+**Чем удобнее облачной диктовки?** Меньше 38 МБ с моделями для русского и английского. Речь обрабатывается на компьютере без интернета. Без регистрации, подписки и лимита минут.
 
 ## Downloads
 
-| Platform | [v1.5.5](https://github.com/viamindev/pepekey/releases/tag/v1.5.5) · Download size | First shortcut |
+| Platform | [v1.5.5](https://github.com/viamindev/pepekey/releases/tag/v1.5.5) · Download size | Start recording |
 | --- | --- | --- |
-| macOS 14+ · Apple Silicon | [ZIP · 37.5 MB](https://github.com/viamindev/pepekey/releases/download/v1.5.5/PepeKey-1.5.5-arm64.zip) | Hold ⌃⌥Space |
-| Windows 10/11 · x64 β | [Setup · 37.7 MB](https://github.com/viamindev/pepekey/releases/download/v1.5.5/PepeKey-1.5.5-windows-x64-setup.exe) · [Portable · 37.4 MB](https://github.com/viamindev/pepekey/releases/download/v1.5.5/PepeKey-1.5.5-windows-x64.zip) | Ctrl+Alt+Space |
-| Linux · x86-64 β | [DEB · 37.4 MB](https://github.com/viamindev/pepekey/releases/download/v1.5.5/PepeKey-1.5.5-linux-x86_64.deb) · [TAR.GZ · 37.4 MB](https://github.com/viamindev/pepekey/releases/download/v1.5.5/PepeKey-1.5.5-linux-x86_64.tar.gz) | Ctrl+Alt+Space (X11) |
+| macOS 14+ · Apple Silicon | [ZIP · 37.5 MB](https://github.com/viamindev/pepekey/releases/download/v1.5.5/PepeKey-1.5.5-arm64.zip) | Hold / Удерживайте ⌃⌥Space |
+| Windows 10/11 · x64 β | [Setup · 37.7 MB](https://github.com/viamindev/pepekey/releases/download/v1.5.5/PepeKey-1.5.5-windows-x64-setup.exe) · [Portable · 37.4 MB](https://github.com/viamindev/pepekey/releases/download/v1.5.5/PepeKey-1.5.5-windows-x64.zip) | Toggle / Старт и стоп · Ctrl+Alt+Space |
+| Linux · x86-64 β | [DEB · 37.4 MB](https://github.com/viamindev/pepekey/releases/download/v1.5.5/PepeKey-1.5.5-linux-x86_64.deb) · [TAR.GZ · 37.4 MB](https://github.com/viamindev/pepekey/releases/download/v1.5.5/PepeKey-1.5.5-linux-x86_64.tar.gz) | Record / Запись · Ctrl+Alt+Space (X11) |
 
 <details>
 <summary>Install from the terminal · Установка через терминал</summary>
@@ -53,6 +53,8 @@ irm https://raw.githubusercontent.com/viamindev/pepekey/main/install.ps1 | iex
 
 </details>
 
-<sub>Unsigned builds. Gatekeeper or SmartScreen may show a warning. · Сборки без подписи издателя. Возможны предупреждения при запуске.</sub>
+<sub>Unsigned builds · Сборки без подписи издателя · <a href="docs/guide.md">Gatekeeper &amp; SmartScreen</a></sub>
 
-[Guide](docs/guide.md#english) · [Инструкция](docs/guide.md#русский) · [Latest release](https://github.com/viamindev/pepekey/releases/latest) · [TinyASR](https://github.com/dkaraush/tinyasr) · [Credits](NOTICE.md) · [GPL-3.0-or-later](LICENSE)
+<sub>GitHub update checks send no audio or transcripts. · При проверке обновлений на GitHub аудио и текст не передаются.</sub>
+
+[Setup & clipboard](docs/guide.md#english) · [Настройка и буфер обмена](docs/guide.md#русский) · [Latest release](https://github.com/viamindev/pepekey/releases/latest) · [TinyASR](https://github.com/dkaraush/tinyasr) · [Credits](NOTICE.md) · [GPL-3.0-or-later](LICENSE)
