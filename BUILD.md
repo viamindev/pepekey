@@ -63,3 +63,19 @@ After building the app, run the following isolated UI test. It briefly registers
 
     clang -fobjc-arc ShortcutTest.m target/release/libvoxkey.a -framework Cocoa -framework AVFoundation -framework Carbon -framework AudioToolbox -framework ApplicationServices -o target/ShortcutTest
     target/ShortcutTest
+
+## Linux x86-64
+
+The experimental GTK 3 client records through PulseAudio or the PulseAudio compatibility layer of PipeWire. It copies the full result to the clipboard when you stop. Automatic typing and live field switching are not implemented on Linux. Use the record button on Wayland or when the desktop reserves Ctrl + Alt + Space. You can also bind a desktop shortcut to `/opt/voxkey/voxkey --toggle` for the DEB installation.
+
+On Ubuntu 22.04 or newer, use the DEB with `sudo apt install ./VoxKey-1.5.2-linux-x86_64.deb`. For the TAR.GZ, install `libgtk-3-0 libkeybinder-3.0-0 pulseaudio-utils`, extract the archive and run `./voxkey/voxkey`. Keep the models directory next to the executable.
+
+For a native build, use Rust stable and Cargo, curl, a C compiler, pkg-config, dpkg-dev, libgtk-3-dev and libkeybinder-3.0-dev. Run `./build-linux.sh`. The Linux workflow compares the installed package against the extracted tarball and uses a synthetic voice on a PulseAudio monitor in Xvfb.
+
+## Session switching on Mac
+
+Run after ./build.sh. This test feeds partial and final results to the real delivery code and uses two isolated fields and a private pasteboard. Keep the fixture in front.
+
+    clang -O2 -Wall -fobjc-arc SessionSwitch.m target/release/libvoxkey.a -framework Cocoa -framework WebKit -framework AVFoundation -framework Carbon -framework AudioToolbox -framework ApplicationServices -o target/SessionSwitch
+    target/SessionSwitch
+    WEB_TEST=1 target/SessionSwitch

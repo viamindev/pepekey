@@ -151,6 +151,7 @@ static void stop(BOOL cancel) {
         return;
     KillTimer(window, WATCH);
     closeInput(!cancel);
+    if (!cancel && output == LIVE) followField();
     discard = cancel;
     processing = TRUE;
     end_session();
@@ -217,11 +218,12 @@ static void result(int code, wchar_t *s) {
     }
     processing = FALSE;
     size_t prefix = typed ? wcslen(typed) : 0;
+    const wchar_t *part = output == LIVE ? segment(s) : s;
     if (discard)
         status(UI("Запись прервана", "Recording interrupted"), TRUE);
     else if (!*s)
         status(UI("Речь не распознана", "No speech detected"), FALSE);
-    else if (field && (!typed || !wcsncmp(typed, s, prefix)) && sendText(s + prefix))
+    else if (field && part && (!typed || !wcsncmp(typed, part, prefix)) && sendText(part + prefix) && !incomplete)
         idle(FALSE);
     else if (copyText(window, s))
         status(UI("Скопировано в буфер", "Copied to clipboard"), output != COPY);
@@ -262,7 +264,7 @@ static void menu(void) {
     }
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, 0, 99, UI("Выйти", "Quit"));
-    AppendMenuW(m, MF_GRAYED, 0, L"VoxKey 1.5.1");
+    AppendMenuW(m, MF_GRAYED, 0, L"VoxKey 1.5.2");
     POINT p;
     GetCursorPos(&p);
     SetForegroundWindow(window);

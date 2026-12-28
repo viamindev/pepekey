@@ -7,6 +7,7 @@ extern int edge(bool,bool,bool);
 extern void *microphone(void);
 extern void close_microphone(void*);
 #import "Live.h"
+#import "FieldSession.h"
 #import "Wave.h"
 #define D NSUserDefaults.standardUserDefaults
 #define flag(k) [D boolForKey:k]
@@ -22,6 +23,7 @@ extern void close_microphone(void*);
  double started;
  AVAudioPlayer *on,*off;
  Live *live;
+ FieldSession *fields;
  BOOL streaming;
  BOOL copied;
  Listening *wave;
@@ -250,21 +252,29 @@ static void report(int code,const char *s){
  if(status!=AVAuthorizationStatusAuthorized){[self showRU:@"Готово" en:@"Ready"];return;}
  target=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
  streaming=flag(@"live");
- live=nil;
+ live=nil;fields=nil;
  begin_session(flag(@"en"),flag(@"focus"));mic=microphone();
  if(!mic){busy=YES;failed=YES;end_session();[self showRU:@"Микрофон недоступен" en:@"Microphone unavailable"];return;}
  if(!wave)wave=[Listening new];[wave start];
  if(flag(@"sound"))playTone(on);
- if(streaming||flag(@"paste"))live=[[Live alloc]initWithPID:target];
- if(!live)[self showRU:@"Запись · Итог в буфер" en:@"Recording · Copy to clipboard"];else [self showRU:@"Идёт запись" en:@"Recording"];
+ [self captureField];
+ if(!live&&!fields)[self showRU:@"Запись · Итог в буфер" en:@"Recording · Copy to clipboard"];else [self showRU:@"Идёт запись" en:@"Recording"];
  limit=[NSTimer timerWithTimeInterval:300 repeats:NO block:^(NSTimer*t){[self stop];}];
  [NSRunLoop.mainRunLoop addTimer:limit forMode:NSRunLoopCommonModes];
+}
+-(void)captureField {
+ Live *initial=(streaming||flag(@"paste"))?[[Live alloc]initWithPID:target]:nil;
+ fields=streaming?[[FieldSession alloc]initWithLive:initial]:nil;
+ live=streaming?nil:initial;
+}
+-(void)freezeField {
+ if(fields&&![fields followFocus])fields=nil;
 }
 -(void)sleep:(NSNotification*)n{[self stop];edge(false,false,false);}
 -(void)stop{
  if(!mic)return;
  [wave stop];[limit invalidate];limit=nil;close_microphone(mic);mic=NULL;busy=YES;
- end_session();if(flag(@"sound"))playTone(off);[self showRU:@"Распознаю…" en:@"Transcribing…"];
+ end_session();[self freezeField];if(flag(@"sound"))playTone(off);[self showRU:@"Распознаю…" en:@"Transcribing…"];
 }
 -(void)applicationWillTerminate:(NSNotification*)n{if(key)UnregisterEventHotKey(key);close_microphone(mic);}
 -(void)result:(int)code text:(NSString*)s{
@@ -275,7 +285,7 @@ static void report(int code,const char *s){
  [simulated replaceCharactersInRange:NSMakeRange(prefix,simulated.length-prefix) withString:[s substringFromIndex:prefix]];
  if(![simulated isEqual:s])exit(5);
  }else if(streaming&&mic){
- if(live&&![live deliver:s final:NO]){live=nil;[self showRU:@"Ввод приостановлен · Итог в буфер" en:@"Typing paused · Copy to clipboard"];}
+ if(fields&&![fields deliver:s final:NO]){fields=nil;[self showRU:@"Ввод приостановлен · Итог в буфер" en:@"Typing paused · Copy to clipboard"];}
  }
  return;
  }
@@ -367,8 +377,9 @@ static void report(int code,const char *s){
  if(failed){failed=NO;[self showRU:@"Микрофон недоступен" en:@"Microphone unavailable"];return;}
  Live *destination=live;
  live=nil;
- BOOL inserted=streaming&&[destination deliver:s final:YES];
- BOOL unverified=destination.appendOnly;
+ BOOL inserted=streaming&&[fields deliver:s final:YES];
+ BOOL unverified=fields.needsCopy||fields.current.appendOnly;
+ fields=nil;
  if(inserted&&s.length&&!unverified){[self showRU:@"Готово" en:@"Ready"];return;}
  if(!s.length){[self showRU:@"Речь не распознана" en:@"No speech detected"];return;}
  BOOL paste=!streaming&&flag(@"paste")&&[destination canPaste];

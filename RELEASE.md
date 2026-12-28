@@ -1,3 +1,21 @@
+## VoxKey 1.5.2 · macOS / Windows / Linux
+
+## Русский
+
+**Диктовка в нескольких полях на Mac и Windows.** В режиме «Во время речи» дождитесь первых слов, затем щёлкните в другом поле того же окна или нажмите Tab. Продолжайте говорить без перезапуска записи. Если VoxKey не может проверить поле или отделить новые слова, полный текст попадёт в буфер обмена. Проверьте уже введённые слова перед вставкой.
+
+- **macOS 14+ · Apple Silicon** — распакуйте `VoxKey-1.5.2-arm64.zip` и перенесите приложение в «Программы». Сборка без Developer ID и нотариального заверения. После обновления может понадобиться заново добавить VoxKey в «Универсальный доступ».
+- **Windows x64 · экспериментальная** — выберите `setup.exe` для установки без прав администратора или распакуйте Windows ZIP для портативного запуска. Установщик без подписи, возможны предупреждения SmartScreen. Установка и распознавание проверены через Wine. Ввод и микрофон на настоящей Windows ещё не проверены. Если при смене поля остались неподтверждённые слова, они сохраняются в полной копии текста в буфере.
+- **Linux x86-64 · первая экспериментальная сборка** — DEB для Ubuntu 22.04+ или TAR.GZ с [зависимостями](https://github.com/viamindev/voxkey/blob/v1.5.2/BUILD.md#linux-x86-64). Запускайте диктовку кнопкой или через Ctrl + Alt + Space в X11. В Wayland можно назначить сочетание для `/opt/voxkey/voxkey --toggle` после установки DEB. Результат копируется в буфер, вставьте его вручную.
+
+## English
+
+**Dictate into multiple fields on Mac and Windows.** In As you speak mode, wait for the first words to appear, then click another field in the same window or press Tab. Keep speaking without restarting the recording. If VoxKey cannot verify the target or separate the new words, it copies the whole transcript. Check partial edits before pasting.
+
+- **macOS 14+ · Apple Silicon** — unzip `VoxKey-1.5.2-arm64.zip` and move VoxKey to Applications. This build has no Developer ID signature or Apple notarization. You may need to remove and re-add VoxKey in Accessibility after updating.
+- **Windows x64 · experimental** — run the per-user `setup.exe` or extract the portable Windows ZIP. SmartScreen may warn about the unsigned installer. Installation and recognition were tested under Wine. Microphone and typing still need testing on native Windows. Unconfirmed words at a field switch are preserved in a full clipboard copy.
+- **Linux x86-64 · first experimental build** — install the DEB on Ubuntu 22.04+ or extract the TAR.GZ and install the [dependencies](https://github.com/viamindev/voxkey/blob/v1.5.2/BUILD.md#linux-x86-64). Use the record button or Ctrl + Alt + Space under X11. On Wayland, bind a desktop shortcut to `/opt/voxkey/voxkey --toggle` for the DEB installation. Paste the result manually from the clipboard.
+
 ## VoxKey 1.5.1 · Windows x64 / macOS 14+ Apple Silicon
 
 **Windows** · Запустите **VoxKey-1.5.1-windows-x64-setup.exe** для установки без прав администратора. Ярлык появится в меню «Пуск». Для запуска без установки распакуйте **VoxKey-1.5.1-windows-x64.zip** целиком. Ctrl + Alt + Space начинает и останавливает диктовку.

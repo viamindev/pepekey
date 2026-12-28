@@ -1,3 +1,4 @@
+#import "FieldBoundary.h"
 // Access only the focused field and the range written during this session.
 static id attr(AXUIElementRef element,CFStringRef name){
  CFTypeRef value=NULL;
@@ -79,6 +80,9 @@ static BOOL postKey(pid_t pid,CGKeyCode code,CGEventFlags flags,NSString *text){
 }
 @implementation Live
 -(instancetype)initWithPID:(pid_t)pid{
+ return [self initWithPID:pid returningTo:nil];
+}
+-(instancetype)initWithPID:(pid_t)pid returningTo:(NSMapTable*)visited{
  if(!(self=[super init])||!AXIsProcessTrusted())return nil;
  if(IsSecureEventInputEnabled()||pid<=0||pid==getpid())return nil;
  NSString *bundle=[NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier;
@@ -106,6 +110,17 @@ static BOOL postKey(pid_t pid,CGKeyCode code,CGEventFlags flags,NSString *text){
  if(!writable&&![@[@"AXTextField",@"AXTextArea",@"AXComboBox",@"AXSearchField"] containsObject:role]&&![attr(f,CFSTR("AXEditable")) boolValue])return nil;
  _window=attr(f,kAXWindowAttribute);
  _anchor=caret(f);
+ // Tab can select an entire field. Collapse only a selection which is
+ // exactly the text we inserted here earlier during this recording.
+ if(_anchor<0&&visited&&selectable){
+  NSString *own=[visited objectForKey:_field];
+  if(own.length&&selectedRange(f,0,own.length)&&[own isEqual:slice(f,0,own.length)]&&
+     [self stillFocused]&&[own isEqual:attr(f,kAXValueAttribute)]){
+   AXUIElementSetAttributeValue(f,kAXSelectedTextRangeAttribute,(__bridge CFTypeRef)rangeValue(own.length,0));
+   _anchor=caret(f);
+   if(_anchor!=(NSInteger)own.length)return nil;
+  }
+ }
  if(_anchor>0){
   NSString *left=slice(f,_anchor-1,1);
   _needsSpace=left.length&&([NSCharacterSet.alphanumericCharacterSet characterIsMember:[left characterAtIndex:0]]||

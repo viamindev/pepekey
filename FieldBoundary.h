@@ -1,0 +1,31 @@
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+// Both platforms index text in UTF-16. The recognizer resends the whole
+// utterance, sometimes revising case, whitespace and sentence punctuation.
+static uint16_t fieldFold(uint16_t c) {
+    if ((c >= 'A' && c <= 'Z') || (c >= 0x410 && c <= 0x42f)) return c + 32;
+    if (c == 0x401) return 0x451;
+    return c;
+}
+static int fieldSeparator(uint16_t c) {
+    return c <= ' ' || c == ',' || c == '.' || c == '!' || c == '?' ||
+           c == ':' || c == ';' || c == 0x2026 || c == 0xa0;
+}
+// Never guess how many words to skip after a lexical rewrite. The caller
+// can wait for a later draft or fall back to the full transcript on failure.
+static size_t fieldOffset(const uint16_t *old, size_t n, const uint16_t *text, size_t len) {
+    if (!n) return 0;
+    size_t i = 0, j = 0;
+    for (;;) {
+        while (i < n && fieldSeparator(old[i])) i++;
+        while (j < len && fieldSeparator(text[j])) j++;
+        if (i == n) return j;
+        while (i < n && !fieldSeparator(old[i])) {
+            if (j == len || fieldFold(old[i]) != fieldFold(text[j])) return SIZE_MAX;
+            i++; j++;
+        }
+        if (j < len && !fieldSeparator(text[j])) return SIZE_MAX;
+    }
+}
