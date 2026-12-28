@@ -16,7 +16,7 @@ int main(int argc,char **argv){@autoreleasepool{
  if(argc!=2)return 1;
  done=dispatch_semaphore_create(0);
  initialize("models",result);waitResult();
- BOOL paced=getenv("VOXKEY_REALTIME")!=NULL;
+ BOOL paced=getenv("PEPEKEY_REALTIME")!=NULL;
  for(int lang=0;lang<2;lang++){
   NSString *path=[@(argv[1]) stringByAppendingPathComponent:lang?@"test-en.wav":@"test-ru.wav"];
   AVAudioFile *file=[[AVAudioFile alloc]initForReading:[NSURL fileURLWithPath:path] error:nil];

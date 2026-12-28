@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=VoxKey
+Name=PepeKey
 Comment=Offline Russian and English dictation
 Comment[ru]=Локальная диктовка на русском и английском
-Exec=/opt/voxkey/voxkey
-Icon=voxkey
+Exec=/opt/pepekey/pepekey
+Icon=pepekey
 Categories=AudioVideo;Audio;Utility;
 Terminal=false

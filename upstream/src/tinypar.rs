@@ -712,174 +712,8 @@ fn join_words(ws: &[Word]) -> String {
     out
 }
 
-/// Streaming / sliding-window paragrapher shared by both `Session` (live) and `Transcription` (full file).
-pub(crate) struct ParaState {
-    hist_sents: Vec<String>,
-    para_sents: usize,
-    para_chars: usize,
-    total_chars: usize,
-    prev_ended: bool,
-}
-
-impl ParaState {
-    pub(crate) fn new() -> ParaState {
-        ParaState {
-            hist_sents: Vec::new(),
-            para_sents: 0,
-            para_chars: 0,
-            total_chars: 0,
-            prev_ended: true,
-        }
-    }
-
-    /// Format a piece of words `ws` using `para`, with multiple upcoming lookahead sentences (`lookahead_sents`)
-    /// for full bidirectional context.
-    pub(crate) fn format_piece(
-        &mut self,
-        para: &TinyPar,
-        ws: Vec<Word>,
-        lookahead_sents: &[String],
-        lang_code: &str,
-    ) -> Vec<Word> {
-        let sent_pieces = split_into_sentences(ws);
-        if sent_pieces.is_empty() {
-            return Vec::new();
-        }
-        let sent_texts: Vec<String> = sent_pieces.iter().map(|p| join_words(p)).collect();
-        let tau_pp = para.tau_pp.max(BALANCED_TAU_PP);
-        let mut out = Vec::new();
-
-        for (si, sp) in sent_pieces.into_iter().enumerate() {
-            let sent_text = sent_texts[si].clone();
-            if sent_text.is_empty() {
-                out.extend(sp);
-                continue;
-            }
-            let ends_here = sp.last().is_some_and(|w| is_sent_end(&w.text));
-            let start = sp[0].start;
-            let sent_chars = sent_text.chars().count();
-            self.total_chars += sent_chars;
-
-            if self.hist_sents.is_empty() {
-                self.hist_sents.push(sent_text);
-                self.para_sents = 1;
-                self.para_chars = sent_chars;
-                self.prev_ended = ends_here;
-                out.extend(sp);
-                continue;
-            }
-
-            // Never break mid-sentence: if the previous piece did not end with sentence-terminal
-            // punctuation (e.g. cut at 20s cap/hesitation) or this fragment starts lowercase,
-            // merge it onto the previous sentence in history and emit with no break.
-            if !self.prev_ended || starts_lowercase(&sent_text) {
-                if let Some(last) = self.hist_sents.last_mut() {
-                    if !sp[0].join && !last.is_empty() {
-                        last.push(' ');
-                    }
-                    last.push_str(&sent_text);
-                }
-                self.para_chars += sent_chars;
-                self.prev_ended = ends_here;
-                out.extend(sp);
-                continue;
-            }
-
-            while self.hist_sents.len() >= 44 {
-                self.hist_sents.remove(0);
-            }
-            let cur_idx = self.hist_sents.len();
-            self.hist_sents.push(sent_text);
-            self.prev_ended = ends_here;
-
-            if self.total_chars < MIN_PARA_CHARS {
-                self.para_sents += 1;
-                self.para_chars += sent_chars;
-                out.extend(sp);
-                continue;
-            }
-
-            let mut s_refs: Vec<&str> = self.hist_sents.iter().map(String::as_str).collect();
-            for nxt in &sent_texts[si + 1..] {
-                if !nxt.is_empty() && s_refs.len() < MAX_POS {
-                    s_refs.push(nxt.as_str());
-                }
-            }
-            for la in lookahead_sents {
-                if !la.is_empty() && s_refs.len() < MAX_POS {
-                    s_refs.push(la.as_str());
-                }
-            }
-            let p_refs: Vec<Option<f32>> = vec![None; s_refs.len()];
-
-            let probs = para.predict_probs(&s_refs, &p_refs, lang_code);
-            let [_, p1, p2] = probs[cur_idx];
-
-            let mut brk = if p1 >= para.tau_nl && p1 >= p2 {
-                1u8
-            } else if p2 >= tau_pp {
-                2u8
-            } else {
-                0u8
-            };
-
-            if brk == 2 && (self.para_sents < MIN_BLOCK_SENTS || self.para_chars < MIN_BLOCK_CHARS) {
-                brk = 0;
-            }
-            if brk == 0 && self.para_sents >= 8 && p2 >= 0.22 {
-                brk = 2;
-            }
-
-            if brk == 0 {
-                self.para_sents += 1;
-                self.para_chars += sent_chars;
-                out.extend(sp);
-            } else {
-                self.para_sents = 1;
-                self.para_chars = sent_chars;
-                out.push(Word {
-                    text: String::from(if brk == 2 { "\n\n" } else { "\n" }),
-                    start,
-                    end: start,
-                    join: true,
-                });
-                for (wi, mut w) in sp.into_iter().enumerate() {
-                    if wi == 0 {
-                        w.join = true;
-                    }
-                    out.push(w);
-                }
-            }
-        }
-        out
-    }
-
-    /// Whether [`Self::format_piece`] would ask the model about a sentence of `ws` now (the same steps, without the
-    /// model): if not, it reads no lookahead, and the piece comes out the same before the pieces after it are decoded
-    /// (a recording's first ~300 characters, sentences going on from the piece before).
-    pub(crate) fn reads_lookahead(&self, ws: &[Word]) -> bool {
-        let (mut first, mut prev_ended, mut total) = (self.hist_sents.is_empty(), self.prev_ended, self.total_chars);
-        for sp in split_into_sentences(ws.to_vec()) {
-            let text = join_words(&sp);
-            if text.is_empty() {
-                continue;
-            }
-            let ends_here = sp.last().is_some_and(|w| is_sent_end(&w.text));
-            total += text.chars().count();
-            let merged = !first && (!prev_ended || starts_lowercase(&text));
-            first = false;
-            prev_ended = ends_here;
-            if merged || total < MIN_PARA_CHARS {
-                continue;
-            }
-            return true;
-        }
-        false
-    }
-
-    pub(crate) fn split_texts(ws: &[Word]) -> Vec<String> {
-        split_into_sentences(ws.to_vec()).into_iter().map(|p| join_words(&p)).filter(|s| !s.is_empty()).collect()
-    }
+pub(crate) fn split_texts(ws: &[Word]) -> Vec<String> {
+    split_into_sentences(ws.to_vec()).into_iter().map(|p| join_words(&p)).filter(|s| !s.is_empty()).collect()
 }
 
 impl TinyPar {
@@ -1001,10 +835,18 @@ impl TinyPar {
 mod tests {
     use super::*;
 
+    fn model_bytes() -> Vec<u8> {
+        use std::io::Read;
+        let file = std::fs::File::open(concat!(env!("CARGO_MANIFEST_DIR"), "/../models/tinypar.tpar.gz"))
+            .expect("run bash scripts/models.sh before testing");
+        let mut bytes = Vec::new();
+        flate2::read::GzDecoder::new(file).read_to_end(&mut bytes).unwrap();
+        bytes
+    }
+
     #[test]
     fn tpar4_load_and_predict() {
-        let p = "/home/uriel/projects/voice/tinypar_v5_q4g64.tpar";
-        let Ok(bytes) = std::fs::read(p) else { return };
+        let bytes = model_bytes();
         let m = TinyPar::from_bytes(&bytes).expect("load TPAR4");
         assert_eq!(m.lang_id("en"), m.lang_id("en-US"));
         assert_eq!(m.lang_id("zh-Hans"), m.lang_id("zh"));
@@ -1046,7 +888,8 @@ mod tests {
         bad_sc.resize(bad_sc.len() + 2048, 0);
         assert!(TinyPar::from_bytes(&bad_sc).is_err());
         // Truncated real file
-        if let Ok(bytes) = std::fs::read("/home/uriel/projects/voice/tinypar_v5_q4g64.tpar") {
+        {
+            let bytes = model_bytes();
             assert!(TinyPar::from_bytes(&bytes[..bytes.len() - 10]).is_err());
             assert!(TinyPar::from_bytes(&bytes[..100]).is_err());
         }
@@ -1054,8 +897,7 @@ mod tests {
 
     #[test]
     fn never_breaks_mid_sentence_across_pieces() {
-        let p = "/home/uriel/projects/voice/tinypar_v5_q4g64.tpar";
-        let Ok(bytes) = std::fs::read(p) else { return };
+        let bytes = model_bytes();
         let m = TinyPar::from_bytes(&bytes).expect("load TPAR4");
         let mk = |s: &str| -> Vec<Word> {
             s.split_whitespace()
@@ -1072,27 +914,13 @@ mod tests {
             mk("пользуетесь, да, там ежедневно этим инструментом, то разрыв внутри предложения сразу бросается в глаза."),
             mk("А теперь перейдём к совершенно другой теме про аппаратное ускорение и квантизацию весов."),
         ];
-        // 1. Streaming ParaState::format_piece (full-file mode)
-        let mut st = ParaState::new();
-        let mut out_stream = Vec::new();
-        for (i, pc) in pieces.iter().enumerate() {
-            let la: Vec<Word> = pieces[i + 1..].iter().flatten().cloned().collect();
-            let la_sents = ParaState::split_texts(&la);
-            out_stream.extend(st.format_piece(&m, pc.clone(), &la_sents, "ru"));
-        }
-        let joined_stream = out_stream.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
-        assert!(
-            joined_stream.contains("если вы пользуетесь,"),
-            "streaming mode broke mid-sentence: {joined_stream}"
-        );
-        // 2. Batch TinyPar::format_all (live finish mode)
         let out_batch = m.format_all(pieces, "ru");
         let joined_batch = out_batch.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
         assert!(
             joined_batch.contains("если вы пользуетесь,"),
             "batch mode broke mid-sentence: {joined_batch}"
         );
-        // 3. Ellipsis and lowercase-after-dot must not split sentences
+        // Ellipsis and lowercase-after-dot must not split sentences
         assert!(!is_sent_end("ну..."));
         assert!(!is_sent_end("ну…"));
         let s = split_into_sentences(mk("Мы используем т.е. обычную модель. Затем переходим дальше."));

@@ -1,3 +1,4 @@
+#import "../FieldBoundary.h"
 // A field owns only the words it received during its current turn.
 // Never edit an inactive field or follow a focus change after recording stops.
 @interface FieldSession : NSObject

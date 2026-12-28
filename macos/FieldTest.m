@@ -3,7 +3,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import "Live.h"
 #import <WebKit/WebKit.h>
-#import "Wave.h"
+#import "Indicator.h"
 float speech_level(void){return 0.65;}
 static void spin(double seconds){
  [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
@@ -14,7 +14,7 @@ int main(int argc,char **argv){@autoreleasepool{
  [NSApp finishLaunching];
  if(argc==2){
  NSWindow *w=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,410,80) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
- w.title=@"VoxKey · Тест ввода";
+ w.title=@"PepeKey · Тест ввода";
  NSTextField *field=[[NSTextField alloc]initWithFrame:NSMakeRect(20,25,370,28)];
  if(getenv("WEB_TEST")){
  WKWebView *web=[[WKWebView alloc]initWithFrame:w.contentView.bounds];
@@ -42,9 +42,9 @@ int main(int argc,char **argv){@autoreleasepool{
   if([candidate canPaste]&&[candidate matches:@""])l=candidate;
  }
  if(!l){NSLog(@"Fixture focus unavailable");return 4;}
- Listening *wave=[Listening new];[wave start];spin(0.3);
- if(![l canPaste]||wave.isKeyWindow||![l matches:@""]||!wave.visible){NSLog(@"Failed focus check: paste=%d key=%d matches=%d visible=%d frontmost=%d secure=%d same=%d cursor=%ld",[l canPaste],wave.isKeyWindow,[l matches:@""],wave.visible,NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==pid,IsSecureEventInputEnabled(),[l.field isEqual:focused(pid)],(long)caret((__bridge AXUIElementRef)l.field));return 5;}
- NSLog(@"Wave visible, focus preserved, native keyboard mode %d",l.keyboard);
+ Listening *indicator=[Listening new];[indicator start];spin(0.3);
+ if(![l canPaste]||indicator.isKeyWindow||![l matches:@""]||!indicator.visible){NSLog(@"Failed focus check: paste=%d key=%d matches=%d visible=%d frontmost=%d secure=%d same=%d cursor=%ld",[l canPaste],indicator.isKeyWindow,[l matches:@""],indicator.visible,NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==pid,IsSecureEventInputEnabled(),[l.field isEqual:focused(pid)],(long)caret((__bridge AXUIElementRef)l.field));return 5;}
+ NSLog(@"IndicatorView visible, focus preserved, native keyboard mode %d",l.keyboard);
  for(NSString *s in @[@"Это тест",@"Это проверка.",@"Это проверка. Hello"]){
  if(![l update:s]){NSLog(@"AX failed on %@, focused=%d cursor=%ld keyboard=%d foreground=%d",s,[l stillFocused],(long)caret((__bridge AXUIElementRef)l.field),l.keyboard,NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==pid);return 6;}spin(0.1);
  }
@@ -73,8 +73,8 @@ int main(int argc,char **argv){@autoreleasepool{
  NSString *paragraphs=[longText stringByAppendingString:@"конец.\n\nДальше."];
  if(![keyboardText(paragraphs) isEqual:[longText stringByAppendingString:@"конец. Дальше."]])return 16;
  NSLog(@"Session spacing and paragraph normalization verified");
- [wave stop];spin(0.35);if(wave.visible||[(Wave*)wave.contentView tick])return 8;
- NSLog(@"Field verified after 6 edits; wave hidden, timer stopped");status=0;
+ [indicator stop];spin(0.35);if(indicator.visible||[(IndicatorView*)indicator.contentView tick])return 8;
+ NSLog(@"Field verified after 6 edits; indicator hidden, timer stopped");status=0;
  }@finally{
  if(status&&l)NSLog(@"Failure: front=%d secure=%d sameField=%d sameWindow=%d cursor=%ld",NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==pid,IsSecureEventInputEnabled(),[l.field isEqual:focused(pid)],[l.window isEqual:attr((__bridge AXUIElementRef)l.field,kAXWindowAttribute)],(long)caret((__bridge AXUIElementRef)l.field));
  [child terminate];}

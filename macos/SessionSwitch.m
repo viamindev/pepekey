@@ -43,7 +43,7 @@ int main(int argc,char **argv){@autoreleasepool{
  [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];[NSApp finishLaunching];
  if(argc>1){
   NSWindow *win=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,350,112) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
-  win.title=@"VoxKey · A ⇄ B";
+  win.title=@"PepeKey · A ⇄ B";
   NSView *initial;
   if(getenv("WEB_TEST")){
    WKWebView *web=[[WKWebView alloc]initWithFrame:win.contentView.bounds];

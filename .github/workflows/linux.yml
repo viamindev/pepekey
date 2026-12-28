@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['linux/**', 'src/**', 'Cargo.*', 'Motion.h', 'Ribbon.h', 'build-linux.sh', 'scripts/models.sh', 'models.sha256', 'LICENSE*', 'NOTICE.md', 'THIRD-PARTY.txt', '.github/workflows/linux.yml']
+    paths: ['linux/**', 'src/**', 'upstream/**', 'Cargo.*', 'Motion.h', 'Pepe.h', 'build-linux.sh', 'scripts/models.sh', 'models.sha256', 'LICENSE*', 'NOTICE.md', 'THIRD-PARTY.txt', '.github/workflows/linux.yml']
 permissions:
   contents: read
 jobs:
@@ -19,16 +19,16 @@ jobs:
           sudo apt-get install -y libgtk-3-dev libkeybinder-3.0-dev pulseaudio pulseaudio-utils espeak xvfb dbus-x11 xclip
           rustup default stable
       - run: ./build-linux.sh
-      - run: cargo test --release --locked
+      - run: cargo test --workspace --release --locked
       - name: Test installation and dictation with a virtual microphone
         run: |
           sudo dpkg -i dist/*.deb
           tar xzf dist/*.tar.gz -C "$RUNNER_TEMP"
-          diff -qr /opt/voxkey "$RUNNER_TEMP/voxkey"
+          diff -qr /opt/pepekey "$RUNNER_TEMP/pepekey"
           dbus-run-session -- xvfb-run -a bash linux/smoke.sh
-          sudo dpkg -r voxkey
+          sudo dpkg -r pepekey
       - uses: actions/upload-artifact@v6
         with:
-          name: voxkey-linux
-          path: dist/VoxKey-*-linux-*
+          name: pepekey-linux
+          path: dist/PepeKey-*-linux-*
           if-no-files-found: error

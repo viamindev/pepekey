@@ -3,42 +3,42 @@ RequestExecutionLevel user
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "LogicLib.nsh"
-!define APPKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\VoxKey"
-Name "VoxKey ${VERSION}"
+!define APPKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PepeKey"
+Name "PepeKey ${VERSION}"
 OutFile "${SETUP}"
-InstallDir "$LOCALAPPDATA\Programs\VoxKey"
+InstallDir "$LOCALAPPDATA\Programs\PepeKey"
 SetCompressor /SOLID lzma
 SetCompressorDictSize 8
 ShowInstDetails nevershow
 ShowUninstDetails nevershow
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey "ProductName" "VoxKey"
-VIAddVersionKey "FileDescription" "VoxKey Setup (Windows x64)"
+VIAddVersionKey "ProductName" "PepeKey"
+VIAddVersionKey "FileDescription" "PepeKey Setup (Windows x64)"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
-VIAddVersionKey "LegalCopyright" "VoxKey contributors"
-!define MUI_ICON "VoxKey.ico"
-!define MUI_UNICON "VoxKey.ico"
+VIAddVersionKey "LegalCopyright" "PepeKey contributors"
+!define MUI_ICON "PepeKey.ico"
+!define MUI_UNICON "PepeKey.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TEXT "$(Welcome)"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_RUN "$INSTDIR\VoxKey.exe"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\PepeKey.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "$(Launch)"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Russian"
-LangString Welcome ${LANG_ENGLISH} "Offline dictation in English and Russian.$\r$\n$\r$\nSetup installs VoxKey and its models for your account and adds a Start menu shortcut. No administrator access is required.$\r$\n$\r$\nPress Ctrl + Alt + Space to start and stop dictation. Settings are available from the system tray."
-LangString Welcome ${LANG_RUSSIAN} "Локальная диктовка на русском и английском.$\r$\n$\r$\nУстановщик добавит VoxKey и модели в ваш профиль и создаст ярлык в меню «Пуск». Права администратора не нужны.$\r$\n$\r$\nCtrl + Alt + Space начинает и останавливает диктовку. Настройки доступны в трее."
-LangString Launch ${LANG_ENGLISH} "Launch VoxKey"
-LangString Launch ${LANG_RUSSIAN} "Запустить VoxKey"
-LangString Busy ${LANG_ENGLISH} "Quit VoxKey from the system tray first."
-LangString Busy ${LANG_RUSSIAN} "Сначала закройте VoxKey через меню в трее."
+LangString Welcome ${LANG_ENGLISH} "Offline dictation in English and Russian.$\r$\n$\r$\nSetup installs PepeKey and its models for your account and adds a Start menu shortcut. No administrator access is required.$\r$\n$\r$\nPress Ctrl + Alt + Space to start and stop dictation. Settings are available from the system tray."
+LangString Welcome ${LANG_RUSSIAN} "Локальная диктовка на русском и английском.$\r$\n$\r$\nУстановщик добавит PepeKey и модели в ваш профиль и создаст ярлык в меню «Пуск». Права администратора не нужны.$\r$\n$\r$\nCtrl + Alt + Space начинает и останавливает диктовку. Настройки доступны в трее."
+LangString Launch ${LANG_ENGLISH} "Launch PepeKey"
+LangString Launch ${LANG_RUSSIAN} "Запустить PepeKey"
+LangString Busy ${LANG_ENGLISH} "Quit PepeKey from the system tray first."
+LangString Busy ${LANG_RUSSIAN} "Сначала закройте PepeKey через меню в трее."
 
 !macro CheckRunning
- FindWindow $0 "VoxKeyTray" "VoxKey"
+ FindWindow $0 "PepeKeyTray" "PepeKey"
  ${If} $0 != 0
   MessageBox MB_OK|MB_ICONEXCLAMATION "$(Busy)" /SD IDOK
   SetErrorLevel 2
@@ -48,7 +48,7 @@ LangString Busy ${LANG_RUSSIAN} "Сначала закройте VoxKey чере
 
 Function .onInit
  ${IfNot} ${RunningX64}
-  MessageBox MB_OK|MB_ICONSTOP "VoxKey requires 64-bit Windows." /SD IDOK
+  MessageBox MB_OK|MB_ICONSTOP "PepeKey requires 64-bit Windows." /SD IDOK
   SetErrorLevel 1
   Abort
  ${EndIf}
@@ -59,11 +59,11 @@ Function un.onInit
  !insertmacro CheckRunning
 FunctionEnd
 
-Section "VoxKey"
+Section "PepeKey"
  SetShellVarContext current
  SetRegView 64
  SetOutPath "$INSTDIR"
- File "${PAYLOAD}/VoxKey.exe"
+ File "${PAYLOAD}/PepeKey.exe"
  File "${PAYLOAD}/LICENSE"
  File "${PAYLOAD}/LICENSE-nnnoiseless"
  File "${PAYLOAD}/NOTICE.md"
@@ -73,10 +73,10 @@ Section "VoxKey"
  File "${PAYLOAD}/models/*.gz"
  SetOutPath "$INSTDIR"
  WriteUninstaller "$INSTDIR\Uninstall.exe"
- CreateShortcut "$SMPROGRAMS\VoxKey.lnk" "$INSTDIR\VoxKey.exe"
- WriteRegStr HKCU "${APPKEY}" "DisplayName" "VoxKey"
+ CreateShortcut "$SMPROGRAMS\PepeKey.lnk" "$INSTDIR\PepeKey.exe"
+ WriteRegStr HKCU "${APPKEY}" "DisplayName" "PepeKey"
  WriteRegStr HKCU "${APPKEY}" "DisplayVersion" "${VERSION}"
- WriteRegStr HKCU "${APPKEY}" "DisplayIcon" "$INSTDIR\VoxKey.exe"
+ WriteRegStr HKCU "${APPKEY}" "DisplayIcon" "$INSTDIR\PepeKey.exe"
  WriteRegStr HKCU "${APPKEY}" "InstallLocation" "$INSTDIR"
  WriteRegStr HKCU "${APPKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
  WriteRegStr HKCU "${APPKEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
@@ -93,8 +93,8 @@ Section "Uninstall"
   SetErrorLevel 3
   Abort
  ${EndIf}
- Delete "$SMPROGRAMS\VoxKey.lnk"
- Delete "$INSTDIR\VoxKey.exe"
+ Delete "$SMPROGRAMS\PepeKey.lnk"
+ Delete "$INSTDIR\PepeKey.exe"
  Delete "$INSTDIR\LICENSE"
  Delete "$INSTDIR\LICENSE-nnnoiseless"
  Delete "$INSTDIR\NOTICE.md"

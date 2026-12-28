@@ -6,12 +6,12 @@
 #include <signal.h>
 #include <unistd.h>
 #include <errno.h>
-#include "../Motion.h"
+#include "../Pepe.h"
 
 extern void initialize(const char *,void(*)(int,const char *));
 extern void begin_session(bool,bool),samples(const float *,size_t),end_session(void);
 extern float speech_level(void);
-static GtkWidget *window,*button,*label,*language,*noise,*ribbon;
+static GtkWidget *window,*button,*label,*language,*noise,*indicator;
 static GtkStatusIcon *tray;
 static GtkApplication *app;
 static char *root,*config;
@@ -38,16 +38,20 @@ static void controls(void){
  gtk_button_set_label(GTK_BUTTON(button),recording?UI("Остановить","Stop recording"):UI("Начать диктовку","Start dictation"));
 }
 static gboolean paint(GtkWidget *widget,cairo_t *cr,gpointer data){
- int scale=gtk_widget_get_scale_factor(widget);
- int w=168*scale,h=48*scale;
- cairo_surface_t *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,w,h);
- drawRibbon((uint32_t*)cairo_image_surface_get_data(surface),w,h,motion.phase,motion.level,motion.reveal);
- cairo_surface_mark_dirty(surface);
- cairo_scale(cr,1./scale,1./scale);
- cairo_set_operator(cr,CAIRO_OPERATOR_SOURCE);
- cairo_set_source_surface(cr,surface,0,0);
+ cairo_set_operator(cr,CAIRO_OPERATOR_CLEAR);
  cairo_paint(cr);
- cairo_surface_destroy(surface);
+ cairo_set_operator(cr,CAIRO_OPERATOR_OVER);
+ cairo_push_group(cr);
+ cairo_save(cr);
+ cairo_translate(cr,0,5*(1-motion.reveal));
+ cairo_scale(cr,PEPE_WIDTH/842.,PEPE_HEIGHT/610.);
+ cairo_translate(cr,0,-170);
+ cairo_set_line_cap(cr,CAIRO_LINE_CAP_ROUND);
+ cairo_set_line_join(cr,CAIRO_LINE_JOIN_ROUND);
+ paintPepe(cr,motion.pose);
+ cairo_restore(cr);
+ cairo_pop_group_to_source(cr);
+ cairo_paint_with_alpha(cr,motion.reveal);
  frames++;
  return FALSE;
 }
@@ -55,11 +59,11 @@ static gboolean tick(gpointer data){
  gint64 now=g_get_monotonic_time();
  advanceMotion(&motion,(now-last)/1e6,recording?speech_level():0,recording);
  last=now;
- if(!recording&&!motion.reveal){gtk_widget_hide(ribbon);animation=0;return G_SOURCE_REMOVE;}
- gtk_widget_queue_draw(ribbon);
+ if(!recording&&!motion.reveal){gtk_widget_hide(indicator);animation=0;return G_SOURCE_REMOVE;}
+ gtk_widget_queue_draw(indicator);
  return G_SOURCE_CONTINUE;
 }
-static void show_ribbon(void){
+static void show_indicator(void){
  if(animation)g_source_remove(animation);
  gboolean animate=TRUE;
  g_object_get(gtk_settings_get_default(),"gtk-enable-animations",&animate,NULL);
@@ -70,9 +74,9 @@ static void show_ribbon(void){
  if(!monitor)monitor=gdk_display_get_monitor(display,0);
  GdkRectangle r;
  gdk_monitor_get_workarea(monitor,&r);
- gtk_window_move(GTK_WINDOW(ribbon),r.x+(r.width-168)/2,r.y+r.height-76);
- gtk_widget_show(ribbon);
- GdkWindow *gw=gtk_widget_get_window(ribbon);
+ gtk_window_move(GTK_WINDOW(indicator),r.x+(r.width-PEPE_WIDTH)/2,r.y+r.height-PEPE_HEIGHT-24);
+ gtk_widget_show(indicator);
+ GdkWindow *gw=gtk_widget_get_window(indicator);
  if(gw)gdk_window_set_pass_through(gw,TRUE);
  animation=g_timeout_add(animate?33:100,tick,NULL);
 }
@@ -137,7 +141,7 @@ static void toggle(void){
  begin_session(english,filter);
  source=g_unix_fd_add(audio_fd,G_IO_IN|G_IO_HUP|G_IO_ERR,read_audio,NULL);
  g_child_watch_add(recorder,recorder_done,NULL);
- show_ribbon();controls();status(UI("Слушаю…","Listening…"));
+ show_indicator();controls();status(UI("Слушаю…","Listening…"));
  limit=g_timeout_add(smoke?6500:300000,timeout,NULL);
  if(smoke){g_print("LISTENING\n");fflush(stdout);}
 }
@@ -182,10 +186,10 @@ static gboolean close_window(GtkWidget *w,GdkEvent *event,gpointer data){
 static void activate(GtkApplication *application,gpointer unused){
  if(window){gtk_window_present(GTK_WINDOW(window));return;}
  window=gtk_application_window_new(application);
- gtk_window_set_title(GTK_WINDOW(window),"VoxKey");
+ gtk_window_set_title(GTK_WINDOW(window),"PepeKey");
  gtk_window_set_resizable(GTK_WINDOW(window),FALSE);
  gtk_container_set_border_width(GTK_CONTAINER(window),18);
- char *icon=g_build_filename(root,"voxkey.png",NULL);
+ char *icon=g_build_filename(root,"pepekey.png",NULL);
  gtk_window_set_icon_from_file(GTK_WINDOW(window),icon,NULL);
  tray=gtk_status_icon_new_from_file(icon);
  g_free(icon);
@@ -214,14 +218,14 @@ static void activate(GtkApplication *application,gpointer unused){
  for(size_t i=0;i<G_N_ELEMENTS(items);i++)gtk_box_pack_start(GTK_BOX(box),items[i],FALSE,FALSE,0);
  controls();
  gtk_widget_show_all(window);
- ribbon=gtk_window_new(GTK_WINDOW_POPUP);
- gtk_window_set_accept_focus(GTK_WINDOW(ribbon),FALSE);
- gtk_window_set_keep_above(GTK_WINDOW(ribbon),TRUE);
- gtk_widget_set_size_request(ribbon,168,48);
- gtk_widget_set_app_paintable(ribbon,TRUE);
- GdkVisual *visual=gdk_screen_get_rgba_visual(gtk_widget_get_screen(ribbon));
- if(visual)gtk_widget_set_visual(ribbon,visual);
- g_signal_connect(ribbon,"draw",G_CALLBACK(paint),NULL);
+ indicator=gtk_window_new(GTK_WINDOW_POPUP);
+ gtk_window_set_accept_focus(GTK_WINDOW(indicator),FALSE);
+ gtk_window_set_keep_above(GTK_WINDOW(indicator),TRUE);
+ gtk_widget_set_size_request(indicator,PEPE_WIDTH,PEPE_HEIGHT);
+ gtk_widget_set_app_paintable(indicator,TRUE);
+ GdkVisual *visual=gdk_screen_get_rgba_visual(gtk_widget_get_screen(indicator));
+ if(visual)gtk_widget_set_visual(indicator,visual);
+ g_signal_connect(indicator,"draw",G_CALLBACK(paint),NULL);
  if(GDK_IS_X11_DISPLAY(gdk_display_get_default())){
   keybinder_init();hotkey=keybinder_bind("<Control><Alt>space",shortcut,NULL);
  }
@@ -229,7 +233,7 @@ static void activate(GtkApplication *application,gpointer unused){
  initialize(models,report);
  g_free(models);
 }
-// Desktop shortcuts can call voxkey --toggle even on a Wayland session.
+// Desktop shortcuts can call pepekey --toggle even on a Wayland session.
 static int command_line(GApplication *application,GApplicationCommandLine *cmd,gpointer data){
  gboolean requested=g_variant_dict_contains(g_application_command_line_get_options_dict(cmd),"toggle");
  if(!window||!requested)g_application_activate(application);
@@ -245,9 +249,9 @@ int main(int argc,char **argv){
  char *exe=g_file_read_link("/proc/self/exe",NULL);
  if(!exe)return 1;
  root=g_path_get_dirname(exe);g_free(exe);
- config=g_build_filename(g_get_user_config_dir(),"voxkey.conf",NULL);
+ config=g_build_filename(g_get_user_config_dir(),"pepekey.conf",NULL);
  ru=g_str_has_prefix(g_get_language_names()[0],"ru");
- app=gtk_application_new("dev.viamind.VoxKey",smoke?G_APPLICATION_NON_UNIQUE:G_APPLICATION_HANDLES_COMMAND_LINE);
+ app=gtk_application_new("dev.viamind.PepeKey",smoke?G_APPLICATION_NON_UNIQUE:G_APPLICATION_HANDLES_COMMAND_LINE);
  g_application_add_main_option(G_APPLICATION(app),"toggle",0,G_OPTION_FLAG_NONE,G_OPTION_ARG_NONE,"Start or stop dictation",NULL);
  g_signal_connect(app,"command-line",G_CALLBACK(command_line),NULL);
  g_signal_connect(app,"activate",G_CALLBACK(activate),NULL);

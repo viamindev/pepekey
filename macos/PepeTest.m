@@ -1,6 +1,6 @@
 // Standalone AppKit test. Uses synthetic meter values and isolated preferences.
 #import <Cocoa/Cocoa.h>
-#import "Wave.h"
+#import "Indicator.h"
 #include <assert.h>
 
 static float level;
@@ -9,12 +9,12 @@ static void spin(double seconds){
  [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
 }
 
-@interface TestWave:Wave
+@interface TestIndicator:IndicatorView
 -(PepeMotion)currentPose;
 -(NSData*)snapshot;
 @end
-@implementation TestWave
--(PepeMotion)currentPose{return pose;}
+@implementation TestIndicator
+-(PepeMotion)currentPose{return motion.pose;}
 -(NSData*)snapshot {
  NSBitmapImageRep *image=[self bitmapImageRepForCachingDisplayInRect:self.bounds];
  [self cacheDisplayInRect:self.bounds toBitmapImageRep:image];
@@ -47,30 +47,25 @@ int main(void){@autoreleasepool{
  [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
  [NSApp finishLaunching];
  assert(![NSBundle.mainBundle.bundleIdentifier isEqual:@"agency.viamind.local.tinyasr.menu"]);
- NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
  Listening *indicator=[Listening new];
- TestWave *view=[[TestWave alloc]initWithFrame:indicator.contentView.bounds];
+ TestIndicator *view=[[TestIndicator alloc]initWithFrame:indicator.contentView.bounds];
  indicator.contentView=view;
- for(NSNumber *wave in @[@NO,@YES,@NO]){
-  [defaults setBool:wave.boolValue forKey:@"ribbonIndicator"];
+ for(int run=0;run<3;run++){
   [indicator start];spin(.32);
-  assert(view.pepe!=wave.boolValue && indicator.visible && view.tick.valid);
+  assert(indicator.visible && view.tick.valid);
   assert(!indicator.canBecomeKeyWindow && !indicator.isKeyWindow && indicator.ignoresMouseEvents);
-  assert(view.bounds.size.width==(wave.boolValue?RIBBON_POINT_WIDTH:116));
-  assert(indicator.hasShadow==wave.boolValue);
-  NSData *idle=view.pepe?[view snapshot]:nil;
+  assert(view.bounds.size.width==PEPE_WIDTH && view.bounds.size.height==PEPE_HEIGHT);
+  assert(!indicator.hasShadow);
+  NSData *idle=[view snapshot];
   level=.27;spin(.45);
-  if(view.pepe){
-   assert(view.currentPose.gaze==1);
-   if(!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion)assert(view.currentPose.beat>0);
-   assert(![idle isEqual:[view snapshot]]);
-  }
+  assert(view.currentPose.gaze==1);
+  if(!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion)assert(view.currentPose.beat>0);
+  assert(![idle isEqual:[view snapshot]]);
   level=0;spin(NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion?1.3:.6);
   assert(view.currentPose.gaze==0 && view.currentPose.beat==0);
   [indicator stop];spin(.32);
   assert(!indicator.visible && !view.tick);
  }
- [defaults removeObjectForKey:@"ribbonIndicator"];
- NSLog(@"Pepe → Wave → Pepe, reduced motion, key timing, focus and shutdown OK");
+ NSLog(@"Pepe, repeated sessions, reduced motion, key timing, focus and shutdown OK");
  return 0;
 }}

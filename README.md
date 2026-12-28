@@ -11,9 +11,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/viamindev/pepekey/releases/download/v1.5.2/VoxKey-1.5.2-arm64.zip">macOS</a> ·
-  <a href="https://github.com/viamindev/pepekey/releases/download/v1.5.2/VoxKey-1.5.2-windows-x64-setup.exe">Windows</a> ·
-  <a href="https://github.com/viamindev/pepekey/releases/download/v1.5.2/VoxKey-1.5.2-linux-x86_64.deb">Linux</a> ·
+  <a href="https://github.com/viamindev/pepekey/releases/download/v1.5.3/PepeKey-1.5.3-arm64.zip">macOS</a> ·
+  <a href="https://github.com/viamindev/pepekey/releases/download/v1.5.3/PepeKey-1.5.3-windows-x64-setup.exe">Windows</a> ·
+  <a href="https://github.com/viamindev/pepekey/releases/download/v1.5.3/PepeKey-1.5.3-linux-x86_64.deb">Linux</a> ·
   <a href="https://github.com/viamindev/pepekey/releases/latest">All downloads</a><br>
   <sub>Unsigned builds · Сборки без подписи издателя · Windows &amp; Linux β</sub>
 </p>
@@ -23,8 +23,8 @@
 </p>
 
 <p align="center">
-  VoxKey 1.5.2 includes the wave. Build for macOS to try Pepe.<br>
-  В VoxKey 1.5.2 — волна. Пепе доступен в сборке macOS из исходников.
+  Pepe types as you speak.<br>
+  Пепе печатает, пока вы говорите.
 </p>
 
 [Русский](docs/guide.md#русский) · [English](docs/guide.md#english) · [Build](BUILD.md) · [TinyASR](https://github.com/dkaraush/tinyasr) · [GPL-3.0-or-later](LICENSE)

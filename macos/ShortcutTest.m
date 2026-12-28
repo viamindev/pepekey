@@ -1,4 +1,4 @@
-// Build as a separate executable. Its preference domain is isolated from VoxKey.
+// Build as a separate executable. Its preference domain is isolated from PepeKey.
 #define main applicationEntry
 #import "Menu.m"
 #undef main

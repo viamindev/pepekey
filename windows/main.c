@@ -33,7 +33,7 @@ static const wchar_t *names[] = {L"Ctrl + Alt + Space", L"F8", L"F9"};
 
 static void settings(BOOL save) {
     HKEY key;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\VoxKey", 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &key,
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\PepeKey", 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &key,
                         NULL))
         return;
     struct {
@@ -54,11 +54,11 @@ static void settings(BOOL save) {
 }
 static void status(const wchar_t *s, BOOL notify) {
     tray.uFlags = NIF_TIP;
-    swprintf(tray.szTip, ARRAYSIZE(tray.szTip), L"VoxKey · %ls · %ls", s, names[shortcut]);
+    swprintf(tray.szTip, ARRAYSIZE(tray.szTip), L"PepeKey · %ls · %ls", s, names[shortcut]);
     if (notify) {
         tray.uFlags |= NIF_INFO;
         tray.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
-        wcscpy(tray.szInfoTitle, L"VoxKey");
+        wcscpy(tray.szInfoTitle, L"PepeKey");
         lstrcpynW(tray.szInfo, s, ARRAYSIZE(tray.szInfo));
     }
     Shell_NotifyIconW(NIM_MODIFY, &tray);
@@ -264,7 +264,7 @@ static void menu(void) {
     }
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, 0, 99, UI("Выйти", "Quit"));
-    AppendMenuW(m, MF_GRAYED, 0, L"VoxKey 1.5.2");
+    AppendMenuW(m, MF_GRAYED, 0, L"PepeKey 1.5.3");
     POINT p;
     GetCursorPos(&p);
     SetForegroundWindow(window);
@@ -320,7 +320,7 @@ static void menu(void) {
 }
 static LRESULT CALLBACK panelProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_TIMER) {
-        frame(mic != NULL);
+        frame(mic != NULL,speech_level());
         return 0;
     }
     return DefWindowProcW(h, msg, w, l);
@@ -468,19 +468,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prior, PWSTR args, int show) {
     if (argc != 1 && !test && !preview)
         return 1;
     if (!test && !preview) {
-        HANDLE single = CreateMutexW(NULL, FALSE, L"Local\\VoxKey.Tray");
+        HANDLE single = CreateMutexW(NULL, FALSE, L"Local\\PepeKey.Tray");
         if (!single || GetLastError() == ERROR_ALREADY_EXISTS)
             return 0;
     }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    WNDCLASSW cls = {.hInstance = instance, .lpfnWndProc = panelProc, .lpszClassName = L"VoxKeyRibbon"};
+    WNDCLASSW cls = {.hInstance = instance, .lpfnWndProc = panelProc, .lpszClassName = L"PepeKeyIndicator"};
     if (!RegisterClassW(&cls))
         return 2;
     cls.lpfnWndProc = proc;
-    cls.lpszClassName = L"VoxKeyTray";
+    cls.lpszClassName = L"PepeKeyTray";
     if (!RegisterClassW(&cls))
         return 2;
-    window = CreateWindowW(cls.lpszClassName, L"VoxKey", WS_POPUP, 0, 0, 0, 0, NULL, NULL, instance, NULL);
+    window = CreateWindowW(cls.lpszClassName, L"PepeKey", WS_POPUP, 0, 0, 0, 0, NULL, NULL, instance, NULL);
     if (!window)
         return 3;
     if (preview) {
@@ -489,8 +489,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prior, PWSTR args, int show) {
         if (!panel.window)
             return 11;
         for (int i = 0; i < 105 && panel.window; i++) {
-            panel.motion.level = 0.5 + 0.38 * sin(i * 0.19);
-            frame(i < 96);
+            frame(i < 96,0.5 + 0.38 * sin(i * 0.19));
+            if (i==32) {
+                int center=(panel.size.cy/2)*panel.size.cx+panel.size.cx/2;
+                if ((panel.pixels[center]>>24)<240 || panel.pixels[0] || !panel.motion.pose.gaze)
+                    return 14;
+            }
             if (panel.window && GetForegroundWindow() == panel.window)
                 return 12;
             Sleep(33);

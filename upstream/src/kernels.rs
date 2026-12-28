@@ -968,131 +968,6 @@ pub fn softmax_inplace(x: &mut [f32]) {
     }
 }
 
-/// Exact GELU in place, vectorized on aarch64 (4 vectors in lockstep): 0.5 x (1 + erf(x / sqrt 2)).
-pub fn gelu_inplace(x: &mut [f32]) {
-    #[cfg(target_arch = "aarch64")]
-    #[allow(unsafe_code, clippy::approx_constant)]
-    // SAFETY: NEON is mandatory on aarch64; all accesses are within x's bounds.
-    unsafe {
-        use core::arch::aarch64::*;
-        let n = x.len();
-        let n16 = n / 16 * 16;
-        let ptr = x.as_mut_ptr();
-        let f = |v: f32| vdupq_n_f32(v);
-        let v_inv_sqrt2 = f(core::f32::consts::FRAC_1_SQRT_2);
-        let v_p = f(0.327_591_1);
-        let v_one = f(1.0);
-        let v_half = f(0.5);
-        let v_nlog2e = f(-core::f32::consts::LOG2_E);
-        let v_n126 = f(-126.0);
-        let v_127 = vdupq_n_s32(127);
-        let v_sign = vdupq_n_u32(0x8000_0000);
-
-        let mut p = ptr;
-        let end16 = ptr.add(n16);
-        while p < end16 {
-            let x0 = vld1q_f32(p);
-            let x1 = vld1q_f32(p.add(4));
-            let x2 = vld1q_f32(p.add(8));
-            let x3 = vld1q_f32(p.add(12));
-
-            let z0 = vmulq_f32(x0, v_inv_sqrt2);
-            let z1 = vmulq_f32(x1, v_inv_sqrt2);
-            let z2 = vmulq_f32(x2, v_inv_sqrt2);
-            let z3 = vmulq_f32(x3, v_inv_sqrt2);
-
-            let az0 = vabsq_f32(z0);
-            let az1 = vabsq_f32(z1);
-            let az2 = vabsq_f32(z2);
-            let az3 = vabsq_f32(z3);
-
-            let t0 = vdivq_f32(v_one, vfmaq_f32(v_one, v_p, az0));
-            let t1 = vdivq_f32(v_one, vfmaq_f32(v_one, v_p, az1));
-            let t2 = vdivq_f32(v_one, vfmaq_f32(v_one, v_p, az2));
-            let t3 = vdivq_f32(v_one, vfmaq_f32(v_one, v_p, az3));
-
-            // exp(-z^2)
-            let et0 = vmaxq_f32(vmulq_f32(vmulq_f32(z0, z0), v_nlog2e), v_n126);
-            let et1 = vmaxq_f32(vmulq_f32(vmulq_f32(z1, z1), v_nlog2e), v_n126);
-            let et2 = vmaxq_f32(vmulq_f32(vmulq_f32(z2, z2), v_nlog2e), v_n126);
-            let et3 = vmaxq_f32(vmulq_f32(vmulq_f32(z3, z3), v_nlog2e), v_n126);
-            let ei0 = vrndmq_f32(et0);
-            let ei1 = vrndmq_f32(et1);
-            let ei2 = vrndmq_f32(et2);
-            let ei3 = vrndmq_f32(et3);
-            let ef0 = vsubq_f32(et0, ei0);
-            let ef1 = vsubq_f32(et1, ei1);
-            let ef2 = vsubq_f32(et2, ei2);
-            let ef3 = vsubq_f32(et3, ei3);
-            let mut ep0 = f(0.001_333_355);
-            let mut ep1 = ep0;
-            let mut ep2 = ep0;
-            let mut ep3 = ep0;
-            for k in [0.009_618_129, 0.055_504_11, 0.240_226_5, 0.693_147_2, 1.0] {
-                let ck = f(k);
-                ep0 = vfmaq_f32(ck, ep0, ef0);
-                ep1 = vfmaq_f32(ck, ep1, ef1);
-                ep2 = vfmaq_f32(ck, ep2, ef2);
-                ep3 = vfmaq_f32(ck, ep3, ef3);
-            }
-            let e0 = vmulq_f32(vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(ei0), v_127))), ep0);
-            let e1 = vmulq_f32(vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(ei1), v_127))), ep1);
-            let e2 = vmulq_f32(vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(ei2), v_127))), ep2);
-            let e3 = vmulq_f32(vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(ei3), v_127))), ep3);
-
-            // poly(t)
-            let mut q0 = f(1.061_405_4);
-            let mut q1 = q0;
-            let mut q2 = q0;
-            let mut q3 = q0;
-            for k in [-1.453_152, 1.421_413_7, -0.284_496_74, 0.254_829_6] {
-                let ck = f(k);
-                q0 = vfmaq_f32(ck, q0, t0);
-                q1 = vfmaq_f32(ck, q1, t1);
-                q2 = vfmaq_f32(ck, q2, t2);
-                q3 = vfmaq_f32(ck, q3, t3);
-            }
-            let erf0 = vfmsq_f32(v_one, vmulq_f32(t0, q0), e0);
-            let erf1 = vfmsq_f32(v_one, vmulq_f32(t1, q1), e1);
-            let erf2 = vfmsq_f32(v_one, vmulq_f32(t2, q2), e2);
-            let erf3 = vfmsq_f32(v_one, vmulq_f32(t3, q3), e3);
-
-            // copysign(erf, z) via sign bit of z
-            let s0 = vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(erf0), vandq_u32(vreinterpretq_u32_f32(z0), v_sign)));
-            let s1 = vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(erf1), vandq_u32(vreinterpretq_u32_f32(z1), v_sign)));
-            let s2 = vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(erf2), vandq_u32(vreinterpretq_u32_f32(z2), v_sign)));
-            let s3 = vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(erf3), vandq_u32(vreinterpretq_u32_f32(z3), v_sign)));
-
-            vst1q_f32(p, vmulq_f32(vmulq_f32(v_half, x0), vaddq_f32(v_one, s0)));
-            vst1q_f32(p.add(4), vmulq_f32(vmulq_f32(v_half, x1), vaddq_f32(v_one, s1)));
-            vst1q_f32(p.add(8), vmulq_f32(vmulq_f32(v_half, x2), vaddq_f32(v_one, s2)));
-            vst1q_f32(p.add(12), vmulq_f32(vmulq_f32(v_half, x3), vaddq_f32(v_one, s3)));
-            p = p.add(16);
-        }
-        for v in &mut x[n16..] {
-            let z = *v * core::f32::consts::FRAC_1_SQRT_2;
-            let t = 1.0 / (1.0 + 0.327_591_1 * z.abs());
-            let poly = t * (0.254_829_6 + t * (-0.284_496_74 + t * (1.421_413_7 + t * (-1.453_152 + t * 1.061_405_4))));
-            let erf = 1.0 - poly * exp(-z * z);
-            *v = 0.5 * *v * (1.0 + if z < 0.0 { -erf } else { erf });
-        }
-        return;
-    }
-    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-    {
-        wasm::gelu_inplace(x);
-        return;
-    }
-    #[cfg(not(any(target_arch = "aarch64", all(target_arch = "wasm32", target_feature = "simd128"))))]
-    for v in x.iter_mut() {
-        let z = *v * core::f32::consts::FRAC_1_SQRT_2;
-        let t = 1.0 / (1.0 + 0.327_591_1 * z.abs());
-        let poly = t * (0.254_829_6 + t * (-0.284_496_74 + t * (1.421_413_7 + t * (-1.453_152 + t * 1.061_405_4))));
-        let erf = 1.0 - poly * exp(-z * z);
-        *v = 0.5 * *v * (1.0 + if z < 0.0 { -erf } else { erf });
-    }
-}
-
 /// Sum of `x[i] * x[i]`, vectorized (4 NEON accumulators on aarch64, 8-lane array elsewhere).
 #[inline(always)]
 pub fn sum_sq(x: &[f32]) -> f32 {
@@ -1190,101 +1065,6 @@ pub fn sum_diff_sq(x: &[f32], b: &[f32]) -> f32 {
             }
         }
         s.iter().sum()
-    }
-}
-
-/// LayerNorm (eps 1e-5) over each row of length `d` in `x`, vectorized on aarch64.
-pub fn layer_norm_inplace(x: &mut [f32], d: usize, w: &[f32], b: &[f32]) {
-    assert!(w.len() == d && b.len() == d);
-    let inv_d = 1.0 / d as f32;
-    #[cfg(target_arch = "aarch64")]
-    #[allow(unsafe_code)]
-    // SAFETY: NEON is mandatory on aarch64; every row has length d == w.len() == b.len().
-    unsafe {
-        use core::arch::aarch64::*;
-        let d16 = d / 16 * 16;
-        let wp = w.as_ptr();
-        let bp = b.as_ptr();
-        for r in x.chunks_exact_mut(d) {
-            let rp = r.as_mut_ptr();
-            let mut s0 = vdupq_n_f32(0.0);
-            let mut s1 = s0;
-            let mut s2 = s0;
-            let mut s3 = s0;
-            let mut p = rp as *const f32;
-            let end16 = p.add(d16);
-            while p < end16 {
-                s0 = vaddq_f32(s0, vld1q_f32(p));
-                s1 = vaddq_f32(s1, vld1q_f32(p.add(4)));
-                s2 = vaddq_f32(s2, vld1q_f32(p.add(8)));
-                s3 = vaddq_f32(s3, vld1q_f32(p.add(12)));
-                p = p.add(16);
-            }
-            let mut sum = vaddvq_f32(vaddq_f32(vaddq_f32(s0, s1), vaddq_f32(s2, s3)));
-            for &v in &r[d16..] {
-                sum += v;
-            }
-            let mean = sum * inv_d;
-            let v_mean = vdupq_n_f32(mean);
-            let mut q0 = vdupq_n_f32(0.0);
-            let mut q1 = q0;
-            let mut q2 = q0;
-            let mut q3 = q0;
-            p = rp as *const f32;
-            while p < end16 {
-                let a0 = vsubq_f32(vld1q_f32(p), v_mean);
-                let a1 = vsubq_f32(vld1q_f32(p.add(4)), v_mean);
-                let a2 = vsubq_f32(vld1q_f32(p.add(8)), v_mean);
-                let a3 = vsubq_f32(vld1q_f32(p.add(12)), v_mean);
-                q0 = vfmaq_f32(q0, a0, a0);
-                q1 = vfmaq_f32(q1, a1, a1);
-                q2 = vfmaq_f32(q2, a2, a2);
-                q3 = vfmaq_f32(q3, a3, a3);
-                p = p.add(16);
-            }
-            let mut var = vaddvq_f32(vaddq_f32(vaddq_f32(q0, q1), vaddq_f32(q2, q3)));
-            for &v in &r[d16..] {
-                let t = v - mean;
-                var += t * t;
-            }
-            let inv = 1.0 / (var * inv_d + 1e-5).sqrt();
-            let v_inv = vdupq_n_f32(inv);
-            let mut mp = rp;
-            let mut wq = wp;
-            let mut bq = bp;
-            let end_m = rp.add(d16);
-            while mp < end_m {
-                let a0 = vmulq_f32(vsubq_f32(vld1q_f32(mp), v_mean), v_inv);
-                let a1 = vmulq_f32(vsubq_f32(vld1q_f32(mp.add(4)), v_mean), v_inv);
-                let a2 = vmulq_f32(vsubq_f32(vld1q_f32(mp.add(8)), v_mean), v_inv);
-                let a3 = vmulq_f32(vsubq_f32(vld1q_f32(mp.add(12)), v_mean), v_inv);
-                vst1q_f32(mp, vfmaq_f32(vld1q_f32(bq), a0, vld1q_f32(wq)));
-                vst1q_f32(mp.add(4), vfmaq_f32(vld1q_f32(bq.add(4)), a1, vld1q_f32(wq.add(4))));
-                vst1q_f32(mp.add(8), vfmaq_f32(vld1q_f32(bq.add(8)), a2, vld1q_f32(wq.add(8))));
-                vst1q_f32(mp.add(12), vfmaq_f32(vld1q_f32(bq.add(12)), a3, vld1q_f32(wq.add(12))));
-                mp = mp.add(16);
-                wq = wq.add(16);
-                bq = bq.add(16);
-            }
-            for ((v, &wv), &bv) in r[d16..].iter_mut().zip(&w[d16..]).zip(&b[d16..]) {
-                *v = (*v - mean) * inv * wv + bv;
-            }
-        }
-        return;
-    }
-    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-    {
-        wasm::layer_norm_inplace(x, d, inv_d, w, b);
-        return;
-    }
-    #[cfg(not(any(target_arch = "aarch64", all(target_arch = "wasm32", target_feature = "simd128"))))]
-    for r in x.chunks_exact_mut(d) {
-        let mean = r.iter().sum::<f32>() * inv_d;
-        let var = r.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() * inv_d;
-        let inv = 1.0 / (var + 1e-5).sqrt();
-        for ((v, w), b) in r.iter_mut().zip(w).zip(b) {
-            *v = (*v - mean) * inv * w + b;
-        }
     }
 }
 
@@ -3586,46 +3366,6 @@ mod wasm {
         }
     }
 
-    #[allow(clippy::approx_constant)]
-    pub(super) fn gelu_inplace(x: &mut [f32]) {
-        // SAFETY: simd128 is enabled; all accesses stay within x's bounds.
-        unsafe {
-            let n = x.len();
-            let n4 = n / 4 * 4;
-            let ptr = x.as_mut_ptr();
-            let v_inv_sqrt2 = f32x4_splat(core::f32::consts::FRAC_1_SQRT_2);
-            let v_p = f32x4_splat(0.327_591_1);
-            let v_one = f32x4_splat(1.0);
-            let v_half = f32x4_splat(0.5);
-            let v_sign = i32x4_splat(i32::MIN);
-            let mut p = ptr;
-            let end4 = ptr.add(n4);
-            while p < end4 {
-                let v0 = v128_load(p as *const v128);
-                let z = f32x4_mul(v0, v_inv_sqrt2);
-                let az = f32x4_abs(z);
-                let t = f32x4_div(v_one, fmadd(v_p, az, v_one));
-                let mut poly = f32x4_splat(1.061_405_4);
-                for k in [-1.453_152, 1.421_413_7, -0.284_496_74, 0.254_829_6] {
-                    poly = fmadd(poly, t, f32x4_splat(k));
-                }
-                poly = f32x4_mul(poly, t);
-                let e = exp4(f32x4_neg(f32x4_mul(az, az)));
-                let erf_abs = f32x4_sub(v_one, f32x4_mul(poly, e));
-                let erf = v128_or(erf_abs, v128_and(v0, v_sign));
-                v128_store(p as *mut v128, f32x4_mul(f32x4_mul(v_half, v0), f32x4_add(v_one, erf)));
-                p = p.add(4);
-            }
-            for v in &mut x[n4..] {
-                let z = *v * core::f32::consts::FRAC_1_SQRT_2;
-                let az = z.abs();
-                let t = 1.0 / (1.0 + 0.327_591_1 * az);
-                let poly = ((((1.061_405_4 * t - 1.453_152) * t + 1.421_413_7) * t - 0.284_496_74) * t + 0.254_829_6) * t;
-                let erf = (1.0 - poly * super::exp(-az * az)).copysign(z);
-                *v = 0.5 * *v * (1.0 + erf);
-            }
-        }
-    }
 
     #[inline(always)]
     pub(super) fn sum_sq(x: &[f32]) -> f32 {
@@ -3692,65 +3432,6 @@ mod wasm {
         }
     }
 
-    pub(super) fn layer_norm_inplace(x: &mut [f32], d: usize, inv_d: f32, w: &[f32], b: &[f32]) {
-        // SAFETY: simd128 is enabled; w.len() == d && b.len() == d asserted by caller.
-        unsafe {
-            let d8 = d / 8 * 8;
-            let wp0 = w.as_ptr();
-            let bp0 = b.as_ptr();
-            for r in x.chunks_exact_mut(d) {
-                let rp = r.as_mut_ptr();
-                let mut s0 = f32x4_splat(0.0);
-                let mut s1 = s0;
-                let mut p = rp as *const f32;
-                let end8 = p.add(d8);
-                while p < end8 {
-                    s0 = f32x4_add(s0, v128_load(p as *const v128));
-                    s1 = f32x4_add(s1, v128_load(p.add(4) as *const v128));
-                    p = p.add(8);
-                }
-                let mut sum = hsum(f32x4_add(s0, s1));
-                for &v in &r[d8..] {
-                    sum += v;
-                }
-                let mean = sum * inv_d;
-                let v_mean = f32x4_splat(mean);
-                let mut q0 = f32x4_splat(0.0);
-                let mut q1 = q0;
-                p = rp as *const f32;
-                while p < end8 {
-                    let a0 = f32x4_sub(v128_load(p as *const v128), v_mean);
-                    let a1 = f32x4_sub(v128_load(p.add(4) as *const v128), v_mean);
-                    q0 = fmadd(a0, a0, q0);
-                    q1 = fmadd(a1, a1, q1);
-                    p = p.add(8);
-                }
-                let mut var = hsum(f32x4_add(q0, q1));
-                for &v in &r[d8..] {
-                    let a = v - mean;
-                    var += a * a;
-                }
-                let inv = 1.0 / (var * inv_d + 1e-5).sqrt();
-                let v_inv = f32x4_splat(inv);
-                let mut mp = rp;
-                let mut wp = wp0;
-                let mut bp = bp0;
-                let end8m = rp.add(d8);
-                while mp < end8m {
-                    let n0 = f32x4_mul(f32x4_sub(v128_load(mp as *const v128), v_mean), v_inv);
-                    let n1 = f32x4_mul(f32x4_sub(v128_load(mp.add(4) as *const v128), v_mean), v_inv);
-                    v128_store(mp as *mut v128, fmadd(n0, v128_load(wp as *const v128), v128_load(bp as *const v128)));
-                    v128_store(mp.add(4) as *mut v128, fmadd(n1, v128_load(wp.add(4) as *const v128), v128_load(bp.add(4) as *const v128)));
-                    mp = mp.add(8);
-                    wp = wp.add(8);
-                    bp = bp.add(8);
-                }
-                for j in d8..d {
-                    r[j] = (r[j] - mean) * inv * w[j] + b[j];
-                }
-            }
-        }
-    }
 
     /// wasm SIMD128 kernel: one row pair x two output pairs (or 2 row pairs x 2 output pairs on relaxed-simd INT4,
     /// amortizing weight loads and nibble unpacks over 4 rows), 16 k per iteration.
@@ -5874,20 +5555,6 @@ mod tests {
 
     #[test]
     fn neon_activations_and_softmax_match_scalar() {
-        let mut inp: Vec<f32> = (-200..=200).map(|i| i as f32 * 0.075).collect();
-        inp.resize(inp.len() / 4 * 4, 0.0);
-
-        let mut g = inp.clone();
-        gelu_inplace(&mut g);
-        for (&x, &y) in inp.iter().zip(&g) {
-            let z = x * core::f32::consts::FRAC_1_SQRT_2;
-            let t = 1.0 / (1.0 + 0.327_591_1 * z.abs());
-            let poly = t * (0.254_829_6 + t * (-0.284_496_74 + t * (1.421_413_7 + t * (-1.453_152 + t * 1.061_405_4))));
-            let erf = 1.0 - poly * exp(-z * z);
-            let want = 0.5 * x * (1.0 + if z < 0.0 { -erf } else { erf });
-            assert!((y - want).abs() < 2e-6, "gelu({x}): got {y}, want {want}");
-        }
-
         let mut sm: Vec<f32> = (0..137).map(|i| (i as f32 * 0.13).sin() * 3.0).collect();
         let max = sm.iter().cloned().fold(f32::MIN, f32::max);
         let exps: Vec<f32> = sm.iter().map(|&v| exp(v - max)).collect();
@@ -5900,6 +5567,7 @@ mod tests {
 
         #[cfg(target_arch = "aarch64")]
         {
+            let inp: Vec<f32> = (-200..200).map(|i| i as f32 * 0.075).collect();
             let mut sw = inp.clone();
             swash4(&mut sw);
             for (&x, &y) in inp.iter().zip(&sw) {

@@ -93,7 +93,7 @@ pub struct Session<'m> {
 impl<'m> Session<'m> {
     /// `lang`: the one language to recognize in: a code of [`Models::langs`], or a plain language the model has variants
     /// of ("uz": its first, "uz-Latn"). No language (""), a list, or a language the model does not have is an
-    /// error: to choose among several, run [`crate::lid::Model::detect`] first and pass its answer.
+    /// error.
     pub fn new(m: &'m Models, lang: &str, opt: Options) -> Result<Session<'m>, String> {
         let lang = m.one_lang(lang)?;
         Ok(Session {
@@ -212,7 +212,7 @@ impl<'m> Session<'m> {
         self.display();
         if let Some(ref para) = self.m.para {
             let pieces = core::mem::take(&mut self.committed);
-            let total_chars: usize = pieces.iter().map(|ws| crate::tinypar::ParaState::split_texts(ws).iter().map(|s| s.chars().count()).sum::<usize>()).sum();
+            let total_chars: usize = pieces.iter().map(|ws| crate::tinypar::split_texts(ws).iter().map(|s| s.chars().count()).sum::<usize>()).sum();
             if pieces.len() >= 2 && total_chars >= crate::tinypar::MIN_PARA_CHARS {
                 let formatted = para.format_all(pieces, self.m.code(self.lang));
                 self.ev.push(Event::Replace(formatted));
