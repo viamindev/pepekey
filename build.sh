@@ -22,6 +22,8 @@ target/icon target/PepeKey.iconset
 iconutil -c icns target/PepeKey.iconset -o "$res/PepeKey.icns"
 cargo build --locked --release
 xcrun clang -O2 -fobjc-arc macos/Menu.m target/release/libpepekey.a -framework Cocoa -framework AVFoundation -framework Carbon -framework AudioToolbox -framework ApplicationServices -o "$app/Contents/MacOS/PepeKey"
+# Remove the linker's absolute object paths before signing the bundle.
+xcrun strip -S -x "$app/Contents/MacOS/PepeKey"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 zip="PepeKey-$(plutil -extract CFBundleShortVersionString raw macos/Info.plist)-arm64.zip"
