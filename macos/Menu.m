@@ -20,7 +20,6 @@ extern void close_microphone(void*);
  BOOL ready,busy,waiting,failed;
  BOOL checking,installing,manualCheck;
  int available;
- NSTimer *limit;
  pid_t target;
  NSString *noteRU,*noteEN,*test;
  int stage;
@@ -308,8 +307,6 @@ static void updateReport(int code){
  if(flag(@"sound"))playTone(on);
  [self captureField];
  if(!live&&!fields)[self showRU:@"Запись · Итог в буфер" en:@"Recording · Copy to clipboard"];else [self showRU:@"Идёт запись" en:@"Recording"];
- limit=[NSTimer timerWithTimeInterval:300 repeats:NO block:^(NSTimer*t){[self stop];}];
- [NSRunLoop.mainRunLoop addTimer:limit forMode:NSRunLoopCommonModes];
 }
 -(void)captureField {
  Live *initial=(streaming||flag(@"paste"))?[[Live alloc]initWithPID:target]:nil;
@@ -322,11 +319,17 @@ static void updateReport(int code){
 -(void)sleep:(NSNotification*)n{[self stop];edge(false,false,false);}
 -(void)stop{
  if(!mic)return;
- [indicator stop];[limit invalidate];limit=nil;close_microphone(mic);mic=NULL;busy=YES;
+ [indicator stop];close_microphone(mic);mic=NULL;busy=YES;
  end_session();[self freezeField];if(flag(@"sound"))playTone(off);[self showRU:@"Распознаю…" en:@"Transcribing…"];
 }
 -(void)applicationWillTerminate:(NSNotification*)n{if(key)UnregisterEventHotKey(key);close_microphone(mic);}
 -(void)result:(int)code text:(NSString*)s{
+ if(code==3){
+ if(!test&&streaming&&mic&&fields.current.appendOnly&&![fields deliverCommitted:s]){
+ fields=nil;[self showRU:@"Ввод приостановлен · Итог в буфер" en:@"Typing paused · Copy to clipboard"];
+ }
+ return;
+ }
  if(code==2){
  if(test){
  if(!drafts++)NSLog(@"First partial %@",s);

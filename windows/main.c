@@ -24,9 +24,9 @@ static UINT taskbar;
 static BOOL ready, processing, discard, bound;
 static DWORD ru, en, toggle, focus, sound, output, shortcut;
 static HWAVEIN mic;
-static WAVEHDR buffers[8];
-static int16_t pcm[8][640];
-static ULONGLONG started;
+// Keep capture running across occasional slow window/provider queries.
+static WAVEHDR buffers[32];
+static int16_t pcm[ARRAYSIZE(buffers)][640];
 static wchar_t *lastResult;
 static DWORD peak, framesReceived;
 #define UI(r, e) (ru ? L##r : L##e)
@@ -168,7 +168,7 @@ static void closeInput(BOOL flush) {
     while (PeekMessageW(&msg, window, MM_WIM_DATA, MM_WIM_DATA, PM_REMOVE))
         if (flush && msg.wParam == (WPARAM)mic && isBuffer(msg.lParam))
             consume((WAVEHDR *)msg.lParam);
-    for (int i = 0; i < 8; i++)
+    for (size_t i = 0; i < ARRAYSIZE(buffers); i++)
         if (buffers[i].dwFlags & WHDR_PREPARED)
             waveInUnprepareHeader(mic, &buffers[i], sizeof(WAVEHDR));
     waveInClose(mic);
@@ -191,16 +191,18 @@ static void stop(BOOL cancel) {
 static void start(void) {
     if (!ready || processing || mic || installing)
         return;
-    foreground = GetForegroundWindow();
-    clearTarget();
     if (output != COPY)
-        field = editable();
+        captureTarget();
+    else {
+        clearTarget();
+        foreground = GetForegroundWindow();
+    }
     WAVEFORMATEX fmt = {WAVE_FORMAT_PCM, 1, 16000, 32000, 2, 16, 0};
     if (waveInOpen(&mic, WAVE_MAPPER, &fmt, (DWORD_PTR)window, 0, CALLBACK_WINDOW) != MMSYSERR_NOERROR) {
         mic = NULL;
         goto failed;
     }
-    for (int i = 0; i < 8; i++) {
+    for (size_t i = 0; i < ARRAYSIZE(buffers); i++) {
         WAVEHDR *b = &buffers[i];
         *b = (WAVEHDR){.lpData = (LPSTR)pcm[i], .dwBufferLength = sizeof pcm[i]};
         if (waveInPrepareHeader(mic, b, sizeof *b) || waveInAddBuffer(mic, b, sizeof *b))
@@ -212,7 +214,6 @@ static void start(void) {
     lastResult = NULL;
     peak = framesReceived = 0;
     begin_session(en, focus);
-    started = GetTickCount64();
     if (!SetTimer(window, WATCH, 25, NULL)) {
         stop(TRUE);
         return;
@@ -220,7 +221,7 @@ static void start(void) {
     showPanel(foreground);
     if (sound)
         PlaySoundW(L"SystemAsterisk", NULL, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
-    status(hasField() ? UI("Идёт запись", "Recording")
+    status((hasField() || pendingHost) ? UI("Идёт запись", "Recording")
                       : UI("Запись · Только копирование", "Recording · Clipboard only"),
            FALSE);
     return;
@@ -228,6 +229,24 @@ failed:
     closeInput(FALSE);
     clearTarget();
     status(UI("Проверьте доступ к микрофону", "Check microphone access"), TRUE);
+}
+static const wchar_t *clipboardStatus(void) {
+    if (output == COPY)
+        return UI("Скопировано в буфер", "Copied to clipboard");
+    switch (problem) {
+    case MOVED:
+        return UI("Фокус изменился · Текст в буфере", "Focus changed · Copied to clipboard");
+    case SELECTED:
+        return UI("Есть выделение · Текст в буфере", "Selection detected · Copied to clipboard");
+    case PROTECTED_FIELD:
+        return UI("Защищённое поле · Текст в буфере", "Protected field · Copied to clipboard");
+    case BUSY:
+        return UI("Поле недоступно · Текст в буфере", "Field unavailable · Copied to clipboard");
+    case HELD:
+        return UI("Клавиши зажаты · Текст в буфере", "Keys still held · Copied to clipboard");
+    default:
+        return UI("Проверьте поле · Полный текст в буфере", "Check the field · Full text copied");
+    }
 }
 static void result(int code, wchar_t *s) {
     if (code < 0) {
@@ -241,6 +260,11 @@ static void result(int code, wchar_t *s) {
     if (!code) {
         ready = TRUE;
         idle(TRUE);
+        return;
+    }
+    if (code == 3) {
+        if (mic && output == LIVE)
+            confirmed(s);
         return;
     }
     if (code == 2) {
@@ -263,10 +287,10 @@ static void result(int code, wchar_t *s) {
                    : UI("Речь не распознана. Проверьте язык диктовки и фокус на голосе.",
                         "No speech detected. Check dictation language and voice focus."),
                TRUE);
-    else if (hasField() && part && writePart(part) && !incomplete)
+    else if (output != COPY && hasField() && part && deliverText(window, part, shortcut) && !incomplete)
         idle(FALSE);
     else if (copyText(window, s))
-        status(UI("Скопировано в буфер", "Copied to clipboard"), output != COPY);
+        status(clipboardStatus(), output != COPY);
     else
         status(UI("Не удалось скопировать", "Could not copy text"), TRUE);
     clearTarget();
@@ -389,6 +413,26 @@ static void menu(void) {
     if (ready)
         idle(FALSE);
 }
+// Only defer preflight. Once input has been dispatched, never replay a
+// transcript on a timer. In particular, do not follow a new field after stop.
+static BOOL waitForField(void) {
+    if (discard || output == COPY)
+        return FALSE;
+    if (pendingHost && !recoverTarget())
+        return pendingHost != NULL;
+    if (!hasField())
+        return FALSE;
+    if (field.uia && modifiersHeld()) {
+        problem = HELD;
+        return TRUE;
+    }
+    if (sameField())
+        return FALSE;
+    if (problem == BUSY)
+        return TRUE;
+    stopTyping(problem ? problem : MOVED);
+    return FALSE;
+}
 static LRESULT CALLBACK panelProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_TIMER) {
         frame(mic != NULL, speech_level());
@@ -435,7 +479,12 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_TIMER:
         if (w == DAILY)
             checkUpdates(FALSE);
-        if (w == WAIT_RELEASE && pendingFinal && (!modifiersHeld() || GetTickCount64() >= finalDeadline)) {
+        if (w == WAIT_RELEASE && pendingFinal) {
+            if (waitForField()) {
+                if (GetTickCount64() < finalDeadline)
+                    return 0;
+                stopTyping(problem ? problem : BUSY);
+            }
             KillTimer(window, WAIT_RELEASE);
             Reply *r = pendingFinal;
             pendingFinal = NULL;
@@ -443,9 +492,11 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
             free(r);
         }
         if (mic && w == WATCH) {
+            if (pendingHost)
+                recoverTarget();
             BOOL down = GetAsyncKeyState(LOWORD(shortcut)) < 0 &&
                         (keyModifiers(TRUE) & HIWORD(shortcut)) == HIWORD(shortcut);
-            if ((!toggle && !down) || GetTickCount64() - started >= 300000)
+            if (!toggle && !down)
                 stop(FALSE);
         }
         return 0;
@@ -467,10 +518,10 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case RESULT: {
         Reply *r = takeReply();
         // The stop shortcut can still be down when recognition finishes.
-        if (r && r->code == 1 && field.uia && !discard && modifiersHeld() &&
+        if (r && r->code == 1 && *r->text && waitForField() &&
             SetTimer(window, WAIT_RELEASE, 30, NULL)) {
             pendingFinal = r;
-            finalDeadline = GetTickCount64() + 800;
+            finalDeadline = GetTickCount64() + 1800;
             return 0;
         }
         if (r) {

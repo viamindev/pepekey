@@ -59,11 +59,14 @@ int main(int argc,char **argv){@autoreleasepool{
  if(![l deliver:[base stringByAppendingString:suffix] final:NO])return 10;
  spin(0.1);
  }
+ if(![l matches:base])return 11;
+ if(![l deliver:[base stringByAppendingString:@" раз два"] final:YES])return 11;
+ spin(.1);
  if(![l matches:[base stringByAppendingString:@" раз два"]])return 11;
  NSString *expected=[base stringByAppendingString:@" раз два три четыре."];
  if(![l deliver:expected final:YES])return 12;spin(0.1);
  if(![l matches:expected])return 13;
- NSLog(@"Append-only partials and final verified");
+ NSLog(@"Append-only previews, committed text and final verified");
  Live *second=[[Live alloc]initWithPID:pid];
  second.appendOnly=YES;
  if(![second deliver:@"Новая фраза." final:YES])return 15;

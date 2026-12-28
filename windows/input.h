@@ -7,6 +7,7 @@ static IUIAutomation *automation;
 typedef struct {
     HWND edit;
     IUIAutomationElement *uia;
+    BOOL caret;
 } Field;
 static Field field;
 static BOOL hasField(void) { return field.edit || field.uia; }
@@ -15,15 +16,16 @@ static void releaseField(Field *target) {
         IUIAutomationElement_Release(target->uia);
     *target = (Field){0};
 }
-static HWND foreground;
+static HWND foreground, pendingHost;
+static DWORD targetPid;
+static ULONGLONG acquireUntil;
+typedef enum { NO_PROBLEM, BUSY, MOVED, PROTECTED_FIELD, SELECTED, REFUSED, HELD } InputProblem;
+static InputProblem problem;
 static wchar_t *typed, *draft, *boundary, *lastTranscript;
 static BOOL incomplete;
 static DWORD typedEnd = MAXDWORD;
-static wchar_t *olderDraft;
 static void resetWords(void) {
     typedEnd = MAXDWORD;
-    free(olderDraft);
-    olderDraft = NULL;
     free(typed);
     typed = NULL;
     free(draft);
@@ -39,6 +41,13 @@ static void clearTarget(void) {
     free(lastTranscript);
     lastTranscript = NULL;
     incomplete = FALSE;
+    problem = NO_PROBLEM;
+    pendingHost = NULL;
+    targetPid = 0;
+}
+static void stopTyping(InputProblem reason) {
+    clearTarget();
+    problem = reason;
 }
 
 // Standard controls have their own focus and selection API. This also works
@@ -62,7 +71,8 @@ static BOOL standardEdit(const wchar_t *kind) {
             !_wcsicmp(kind, L"RichEdit50W") || !_wcsicmp(kind, L"RichEditD2DPT") ||
             !_wcsicmp(kind, L"RichEditD2D"));
 }
-static BOOL writableValue(IUIAutomationElement *e) {
+typedef enum { VALUE_UNKNOWN, VALUE_READONLY, VALUE_WRITABLE } ValueState;
+static ValueState valueState(IUIAutomationElement *e) {
     IUIAutomationValuePattern *value = NULL;
     BOOL readOnly = TRUE;
     if (SUCCEEDED(IUIAutomationElement_GetCurrentPatternAs(
@@ -70,66 +80,14 @@ static BOOL writableValue(IUIAutomationElement *e) {
         value) {
         HRESULT hr = IUIAutomationValuePattern_get_CurrentIsReadOnly(value, &readOnly);
         IUIAutomationValuePattern_Release(value);
-        return SUCCEEDED(hr) && !readOnly;
+        if (SUCCEEDED(hr))
+            return readOnly ? VALUE_READONLY : VALUE_WRITABLE;
     }
-    return FALSE;
+    return VALUE_UNKNOWN;
 }
-static Field editable(void) {
-    Field none = {0};
-    if (!foreground || GetForegroundWindow() != foreground)
-        return none;
-    GUITHREADINFO info = {.cbSize = sizeof info};
-    DWORD thread = GetWindowThreadProcessId(foreground, NULL);
-    if (!thread || !GetGUIThreadInfo(thread, &info) || !info.hwndFocus ||
-        GetAncestor(info.hwndFocus, GA_ROOT) != foreground)
-        return none;
-    HWND h = info.hwndFocus;
-    wchar_t kind[64];
-    if (GetClassNameW(h, kind, ARRAYSIZE(kind)) && standardEdit(kind)) {
-        DWORD_PTR mask = 1;
-        if (!IsWindowEnabled(h) || !IsWindowVisible(h) ||
-            (GetWindowLongPtrW(h, GWL_STYLE) & (ES_PASSWORD | ES_READONLY)) ||
-            (!_wcsicmp(kind, L"Edit") && (GetWindowLongPtrW(h, GWL_STYLE) & ES_NUMBER)) ||
-            !editMessage(h, EM_GETPASSWORDCHAR, 0, 0, &mask) || mask || !insertionPoint(h, NULL))
-            return none;
-        return (Field){.edit = h};
-    }
-    IUIAutomationElement *element = NULL;
-    if (!automation || FAILED(IUIAutomation_GetFocusedElement(automation, &element)) || !element)
-        return none;
-    BOOL password = TRUE, focused = FALSE, enabled = FALSE;
-    CONTROLTYPEID type = 0;
-    if (SUCCEEDED(IUIAutomationElement_get_CurrentIsPassword(element, &password)) && !password &&
-        SUCCEEDED(IUIAutomationElement_get_CurrentHasKeyboardFocus(element, &focused)) && focused &&
-        SUCCEEDED(IUIAutomationElement_get_CurrentIsEnabled(element, &enabled)) && enabled &&
-        SUCCEEDED(IUIAutomationElement_get_CurrentControlType(element, &type)) &&
-        (type == UIA_EditControlTypeId || type == UIA_DocumentControlTypeId ||
-         ((type == UIA_ComboBoxControlTypeId || type == UIA_CustomControlTypeId ||
-           type == UIA_PaneControlTypeId) &&
-          writableValue(element))))
-        return (Field){.uia = element};
-    IUIAutomationElement_Release(element);
-    return none;
-}
-static BOOL compareFields(Field a, Field b, BOOL *same) {
-    if ((!a.edit && !a.uia) || (!b.edit && !b.uia))
-        return FALSE;
-    if (a.edit || b.edit) {
-        *same = a.edit == b.edit;
-        return TRUE;
-    }
-    return SUCCEEDED(IUIAutomation_CompareElements(automation, a.uia, b.uia, same));
-}
-static BOOL sameField(void) {
-    Field current = editable();
-    BOOL same = FALSE;
-    BOOL ok = compareFields(field, current, &same) && same;
-    releaseField(&current);
-    return ok && GetForegroundWindow() == foreground;
-}
-// A tab into an existing field can select user text. Do not overwrite
-// selections. Require a verifiable insertion point before changing controls.
-static BOOL hasCaret(IUIAutomationElement *element) {
+
+// Return just the active selection, never the whole UI Automation document.
+static IUIAutomationTextRange *selection(IUIAutomationElement *element, BOOL *collapsed) {
     IUIAutomationTextPattern *pattern = NULL;
     IUIAutomationTextRangeArray *ranges = NULL;
     IUIAutomationTextRange *range = NULL;
@@ -140,15 +98,164 @@ static BOOL hasCaret(IUIAutomationElement *element) {
               SUCCEEDED(IUIAutomationTextRangeArray_get_Length(ranges, &count)) && count == 1 &&
               SUCCEEDED(IUIAutomationTextRangeArray_GetElement(ranges, 0, &range)) && range &&
               SUCCEEDED(IUIAutomationTextRange_CompareEndpoints(range, TextPatternRangeEndpoint_Start, range,
-                                                                TextPatternRangeEndpoint_End, &comparison)) &&
-              !comparison;
-    if (range)
-        IUIAutomationTextRange_Release(range);
+                                                                TextPatternRangeEndpoint_End, &comparison));
     if (ranges)
         IUIAutomationTextRangeArray_Release(ranges);
     if (pattern)
         IUIAutomationTextPattern_Release(pattern);
-    return ok;
+    if (!ok && range) {
+        IUIAutomationTextRange_Release(range);
+        range = NULL;
+    }
+    *collapsed = ok && !comparison;
+    return range;
+}
+static ValueState rangeState(IUIAutomationTextRange *range) {
+    VARIANT flag;
+    VariantInit(&flag);
+    ValueState state = VALUE_UNKNOWN;
+    if (SUCCEEDED(IUIAutomationTextRange_GetAttributeValue(range, UIA_IsReadOnlyAttributeId, &flag)) &&
+        V_VT(&flag) == VT_BOOL)
+        state = V_BOOL(&flag) ? VALUE_READONLY : VALUE_WRITABLE;
+    VariantClear(&flag);
+    return state;
+}
+static HWND focusWindow(void) {
+    DWORD pid = 0;
+    HWND active = GetForegroundWindow();
+    DWORD thread = GetWindowThreadProcessId(foreground, &pid);
+    if (!thread || (active && active != foreground) || (targetPid && targetPid != pid)) {
+        problem = MOVED;
+        return NULL;
+    }
+    problem = BUSY;
+    if (!active)
+        return NULL;
+    GUITHREADINFO info = {.cbSize = sizeof info};
+    // A transient failure querying the window thread must not end dictation.
+    // The foreground queue is another source, with the same root check below.
+    if (!GetGUIThreadInfo(thread, &info) && !GetGUIThreadInfo(0, &info))
+        return NULL;
+    if (!info.hwndFocus || GetAncestor(info.hwndFocus, GA_ROOT) != foreground ||
+        (info.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE)) ||
+        GetForegroundWindow() != foreground)
+        return NULL;
+    return info.hwndFocus;
+}
+static Field inspectField(HWND h) {
+    Field none = {0};
+    if (!h)
+        return none;
+    wchar_t kind[64];
+    if (GetClassNameW(h, kind, ARRAYSIZE(kind)) && standardEdit(kind)) {
+        DWORD_PTR mask = 1;
+        if (!IsWindowEnabled(h) || !IsWindowVisible(h) ||
+            (GetWindowLongPtrW(h, GWL_STYLE) & (ES_PASSWORD | ES_READONLY)) ||
+            (!_wcsicmp(kind, L"Edit") && (GetWindowLongPtrW(h, GWL_STYLE) & ES_NUMBER))) {
+            problem = PROTECTED_FIELD;
+            return none;
+        }
+        if (!editMessage(h, EM_GETPASSWORDCHAR, 0, 0, &mask))
+            return none;
+        if (mask || !insertionPoint(h, NULL)) {
+            problem = mask ? PROTECTED_FIELD : SELECTED;
+            return none;
+        }
+        problem = NO_PROBLEM;
+        return (Field){.edit = h};
+    }
+    // Chromium can expose the host window first, then its actual text box
+    // after the accessibility tree has been populated.
+    IUIAutomationElement *element = NULL;
+    if (!automation || FAILED(IUIAutomation_GetFocusedElement(automation, &element)) || !element)
+        return none;
+    BOOL password = TRUE, focused = FALSE, enabled = FALSE;
+    CONTROLTYPEID type = 0;
+    if (FAILED(IUIAutomationElement_get_CurrentIsPassword(element, &password)) ||
+        FAILED(IUIAutomationElement_get_CurrentHasKeyboardFocus(element, &focused)) || !focused ||
+        FAILED(IUIAutomationElement_get_CurrentIsEnabled(element, &enabled)) ||
+        FAILED(IUIAutomationElement_get_CurrentControlType(element, &type)))
+        goto reject;
+    if (password || !enabled) {
+        problem = PROTECTED_FIELD;
+        goto reject;
+    }
+    ValueState value = valueState(element);
+    if (value == VALUE_READONLY) {
+        problem = PROTECTED_FIELD;
+        goto reject;
+    }
+    BOOL caret = FALSE;
+    IUIAutomationTextRange *range = selection(element, &caret);
+    ValueState attr = VALUE_UNKNOWN;
+    if (range) {
+        attr = rangeState(range);
+        IUIAutomationTextRange_Release(range);
+        if (!caret || attr == VALUE_READONLY) {
+            problem = !caret ? SELECTED : PROTECTED_FIELD;
+            goto reject;
+        }
+    }
+    if (type != UIA_EditControlTypeId && value != VALUE_WRITABLE && attr != VALUE_WRITABLE)
+        goto reject;
+    if (type != UIA_EditControlTypeId && type != UIA_DocumentControlTypeId &&
+        type != UIA_ComboBoxControlTypeId && type != UIA_CustomControlTypeId &&
+        type != UIA_PaneControlTypeId && type != UIA_GroupControlTypeId)
+        goto reject;
+    if (GetForegroundWindow() != foreground)
+        goto reject;
+    problem = NO_PROBLEM;
+    return (Field){.uia = element, .caret = caret};
+reject:
+    IUIAutomationElement_Release(element);
+    return none;
+}
+static Field editable(void) { return inspectField(focusWindow()); }
+
+static void captureTarget(void) {
+    clearTarget();
+    foreground = GetForegroundWindow();
+    GetWindowThreadProcessId(foreground, &targetPid);
+    HWND h = focusWindow();
+    field = inspectField(h);
+    if (!hasField() && h && problem == BUSY) {
+        pendingHost = h;
+        acquireUntil = GetTickCount64() + 1600;
+    }
+}
+static BOOL recoverTarget(void) {
+    if (hasField() || !pendingHost)
+        return hasField();
+    HWND h = focusWindow();
+    if (h == pendingHost && GetTickCount64() <= acquireUntil)
+        field = inspectField(h);
+    else if (h && h != pendingHost)
+        problem = MOVED;
+    if (problem != BUSY || GetTickCount64() > acquireUntil)
+        pendingHost = NULL;
+    return hasField();
+}
+static BOOL compareFields(Field a, Field b, BOOL *same) {
+    if ((!a.edit && !a.uia) || (!b.edit && !b.uia))
+        return FALSE;
+    if (a.edit || b.edit) {
+        *same = a.edit == b.edit;
+        return TRUE;
+    }
+    if (FAILED(IUIAutomation_CompareElements(automation, a.uia, b.uia, same))) {
+        problem = BUSY;
+        return FALSE;
+    }
+    return TRUE;
+}
+static BOOL sameField(void) {
+    Field current = editable();
+    BOOL same = FALSE;
+    BOOL ok = compareFields(field, current, &same) && same && (!field.caret || current.caret);
+    if (!ok && problem == NO_PROBLEM)
+        problem = same ? BUSY : MOVED;
+    releaseField(&current);
+    return ok && GetForegroundWindow() == foreground;
 }
 static const wchar_t *segment(const wchar_t *s) {
     if (!boundary)
@@ -168,23 +275,28 @@ static void switchWords(void) {
     if (lastTranscript && !boundary)
         clearTarget();
 }
-static void followField(void) {
+static BOOL followField(void) {
     if (!hasField())
-        return;
+        return recoverTarget();
     Field next = editable();
     BOOL same = FALSE;
-    if (!compareFields(field, next, &same) || (!same && !next.edit && !hasCaret(next.uia))) {
+    if (!compareFields(field, next, &same) || (!same && !next.edit && !next.caret)) {
         releaseField(&next);
-        clearTarget();
-        return;
+        if (problem != BUSY)
+            stopTyping(problem ? problem : MOVED);
+        return FALSE;
     }
     if (same) {
+        BOOL usable = !field.caret || next.caret;
         releaseField(&next);
-        return;
+        if (!usable)
+            problem = BUSY;
+        return usable;
     }
     releaseField(&field);
     field = next;
     switchWords();
+    return hasField();
 }
 static BOOL modifiersHeld(void) {
     return (GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU) | GetAsyncKeyState(VK_SHIFT) |
@@ -211,9 +323,15 @@ static BOOL sendText(const wchar_t *text) {
         free(line);
         return ok;
     }
+    BOOL started = FALSE;
     while (*text) {
-        if (modifiersHeld() || !sameField())
+        if (modifiersHeld() || !sameField()) {
+            if (started)
+                problem = REFUSED;
+            else if (modifiersHeld())
+                problem = BUSY;
             return FALSE;
+        }
         INPUT keys[64] = {0};
         UINT n = 0;
         while (*text && n < 62) {
@@ -230,8 +348,11 @@ static BOOL sendText(const wchar_t *text) {
                 break;
             }
         }
-        if (SendInput(n, keys, sizeof(INPUT)) != n)
+        if (SendInput(n, keys, sizeof(INPUT)) != n) {
+            problem = REFUSED;
             return FALSE;
+        }
+        started = TRUE;
     }
     return TRUE;
 }
@@ -295,45 +416,73 @@ static BOOL writePart(const wchar_t *text) {
     free(replacement);
     return ok;
 }
+// Treat paragraph separators like a single space in keyboard-bound editors.
+// A final formatting pass can add blank lines between already committed words.
+static wchar_t *singleLine(const wchar_t *text) {
+    wchar_t *out = _wcsdup(text);
+    if (!out)
+        return NULL;
+    size_t i = 0;
+    for (; *text; text++) {
+        if (*text < 32) {
+            if (i && out[i - 1] != L' ')
+                out[i++] = L' ';
+        } else {
+            out[i++] = *text;
+        }
+    }
+    out[i] = 0;
+    return out;
+}
+
+static void typeDraft(wchar_t *next) {
+    if (!next || !writePart(next)) {
+        free(next);
+        // A failed preflight has not touched the editor. Wait for the next
+        // cumulative result. A partially dispatched write must never replay.
+        if (problem != BUSY)
+            stopTyping(problem ? problem : REFUSED);
+        return;
+    }
+    free(typed);
+    typed = next;
+}
 static void partial(wchar_t *text) {
-    followField();
-    if (!hasField())
+    if (!followField())
         return;
     const wchar_t *part = segment(text);
     if (!part)
         return;
     wchar_t *copy = _wcsdup(text);
     if (!copy) {
-        clearTarget();
+        stopTyping(REFUSED);
         return;
     }
     free(lastTranscript);
     lastTranscript = copy;
-    wchar_t *s = text + (part - text);
-    if (!field.edit && modifiersHeld())
+    if (!field.edit)
         return;
     size_t cut = 0, previous = typed ? wcslen(typed) : 0;
-    for (size_t i = 0; draft && s[i] && draft[i] == s[i]; i++) {
-        // With no safe revision API wait for a third matching draft.
-        if (!field.edit && (!olderDraft || olderDraft[i] != s[i]))
-            break;
-        if (s[i] == L' ')
+    for (size_t i = 0; draft && part[i] && draft[i] == part[i]; i++)
+        if (part[i] == L' ')
             cut = i;
-    }
-    free(olderDraft);
-    olderDraft = draft;
-    draft = _wcsdup(s);
-    if (cut <= previous || (!field.edit && typed && wcsncmp(typed, s, previous)))
+    free(draft);
+    draft = _wcsdup(part);
+    if (cut <= previous)
         return;
-    s[cut] = 0;
-    wchar_t *next = _wcsdup(s);
-    if (!next || !writePart(s)) {
-        free(next);
-        clearTarget();
+    wchar_t *next = _wcsdup(part);
+    if (next)
+        next[cut] = 0;
+    typeDraft(next);
+}
+static void confirmed(const wchar_t *text) {
+    // UIA providers do not all allow a range to be replaced. Only append
+    // model commits there, never a repeated but still provisional word.
+    if (!followField() || !field.uia || modifiersHeld())
         return;
-    }
-    free(typed);
-    typed = next;
+    const wchar_t *part = segment(text);
+    if (part && *part)
+        typeDraft(singleLine(part));
 }
 static BOOL copyText(HWND owner, const wchar_t *text) {
     size_t bytes = (wcslen(text) + 1) * sizeof(wchar_t);
@@ -345,7 +494,12 @@ static BOOL copyText(HWND owner, const wchar_t *text) {
     }
     memcpy(dest, text, bytes);
     GlobalUnlock(data);
-    if (!OpenClipboard(owner)) {
+    BOOL opened = OpenClipboard(owner);
+    for (DWORD ms = 5; !opened && ms <= 40; ms *= 2) {
+        Sleep(ms);
+        opened = OpenClipboard(owner);
+    }
+    if (!opened) {
         GlobalFree(data);
         return FALSE;
     }
@@ -353,5 +507,40 @@ static BOOL copyText(HWND owner, const wchar_t *text) {
     CloseClipboard();
     if (!ok)
         GlobalFree(data);
+    return ok;
+}
+
+// When a custom editor needs the entire result, paste one plain-text block.
+// Never paste over a selection, replay after partial insertion, or send Enter.
+static BOOL pasteFinal(HWND owner, const wchar_t *text) {
+    if (!field.uia || typed || !*text || modifiersHeld() || !sameField())
+        return FALSE;
+    if (!copyText(owner, text))
+        return sendText(text);
+    DWORD seq = GetClipboardSequenceNumber();
+    if (!sameField() || modifiersHeld() || GetClipboardOwner() != owner ||
+        GetClipboardSequenceNumber() != seq || GetForegroundWindow() != foreground)
+        return FALSE;
+    INPUT keys[4] = {0};
+    for (int i = 0; i < 4; i++) {
+        keys[i].type = INPUT_KEYBOARD;
+        keys[i].ki.wVk = (i == 0 || i == 3) ? VK_CONTROL : 'V';
+        keys[i].ki.dwFlags = i < 2 ? 0 : KEYEVENTF_KEYUP;
+    }
+    UINT n = SendInput(4, keys, sizeof(INPUT));
+    if (n && n < 4)
+        SendInput(1, &keys[3], sizeof(INPUT));
+    return n == 4;
+}
+static BOOL deliverText(HWND owner, const wchar_t *text, DWORD chord) {
+    if (field.edit)
+        return writePart(text);
+    wchar_t *line = singleLine(text);
+    if (!line)
+        return FALSE;
+    BOOL ok = !typed && !boundary && chord != MAKELONG('V', MOD_CONTROL)
+                  ? pasteFinal(owner, line)
+                  : writePart(line);
+    free(line);
     return ok;
 }

@@ -51,7 +51,6 @@ static NSString *keyboardText(NSString *text){
 @property BOOL keyboard,needsSpace;
 @property BOOL selectable,appendOnly;
 @property(strong) id window;
-@property(copy) NSString *draft;
 @end
 static NSString *slice(AXUIElementRef f,NSInteger pos,NSUInteger length){
  if(!length)return @"";
@@ -157,21 +156,12 @@ static BOOL postKey(pid_t pid,CGKeyCode code,CGEventFlags flags,NSString *text){
  }
  return YES;
 }
-// Some editors expose a focused field but no readable cursor. Never backspace
-// there. Only append complete words shared by two successive hypotheses.
--(BOOL)appendDraft:(NSString*)text final:(BOOL)final{
- if(![self stillFocused])return NO;
- NSString *next=text;
- if(!final){
- NSUInteger n=commonPrefix(_draft?:@"",text);
- _draft=text;
- NSRange cut=[[text substringToIndex:n] rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet options:NSBackwardsSearch];
- if(cut.location==NSNotFound||cut.location<=_previous.length)return YES;
- next=[text substringToIndex:cut.location];
- }
- if(_previous.length&&![next hasPrefix:_previous])return !final;
- if(![self typeString:[next substringFromIndex:_previous.length]])return NO;
- _previous=next;return YES;
+// A provider without a readable caret can safely receive only frozen
+// portions of the transcript and the final suffix. Never delete text here.
+-(BOOL)appendConfirmed:(NSString*)text{
+ if(![self stillFocused]||(_previous.length&&![text hasPrefix:_previous]))return NO;
+ if(![self typeString:[text substringFromIndex:_previous.length]])return NO;
+ _previous=text;return YES;
 }
 -(NSString*)spaced:(NSString*)text {
  if(_needsSpace&&text.length&&[NSCharacterSet.alphanumericCharacterSet characterIsMember:[text characterAtIndex:0]])
@@ -182,7 +172,7 @@ static BOOL postKey(pid_t pid,CGKeyCode code,CGEventFlags flags,NSString *text){
  text=[self spaced:text];
  if(_keyboard||_appendOnly)text=keyboardText(text);
  if(![self stillFocused])return NO;
- if(_appendOnly)return [self appendDraft:text final:final];
+ if(_appendOnly)return !final||[self appendConfirmed:text];
  return [self update:text];
 }
 -(BOOL)matches:(NSString*)text{

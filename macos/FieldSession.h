@@ -44,6 +44,15 @@
  size_t offset=fieldOffset(chars,n,chars+n,len);
  return offset==SIZE_MAX?nil:[text substringFromIndex:offset];
 }
+// An append-only editor cannot take provisional words back. A commit
+// can lag behind the last preview, including a previous field's boundary.
+-(BOOL)deliverCommitted:(NSString*)text {
+ if(![self followFocus])return NO;
+ if(!_current.appendOnly)return YES;
+ NSString *part=[self segment:text];
+ if(!part.length)return YES;
+ return [_current deliver:part final:YES];
+}
 -(BOOL)deliver:(NSString*)text final:(BOOL)final {
  if(!final&&![self followFocus])return NO;
  NSString *part=[self segment:text];

@@ -20,7 +20,7 @@ extern void update_pepekey(uint32_t,void(*)(int));
 static int failure,available;
 static gboolean checking,installing,manualCheck;
 static GtkWidget *update,*quit;
-static guint animation,limit,source;
+static guint animation,smokeTimeout,source;
 static GPid recorder;
 static int audio_fd=-1;
 static Motion motion;
@@ -131,14 +131,14 @@ static gboolean read_audio(gint fd,GIOCondition cond,gpointer data){
  return G_SOURCE_CONTINUE;
 }
 static gboolean timeout(gpointer data){
- limit=0;
+ smokeTimeout=0;
  if(recording)finish();
  return G_SOURCE_REMOVE;
 }
 static void finish(void){
  if(!recording)return;
  recording=FALSE;processing=TRUE;
- if(limit){g_source_remove(limit);limit=0;}
+ if(smokeTimeout){g_source_remove(smokeTimeout);smokeTimeout=0;}
  if(recorder)kill(recorder,SIGTERM);
  controls();status(UI("Распознаю…","Transcribing…"));
 }
@@ -177,7 +177,7 @@ static void toggle(void){
  source=g_unix_fd_add(audio_fd,G_IO_IN|G_IO_HUP|G_IO_ERR,read_audio,NULL);
  g_child_watch_add(recorder,recorder_done,NULL);
  show_indicator();controls();status(UI("Слушаю…","Listening…"));
- limit=g_timeout_add(smoke?6500:300000,timeout,NULL);
+ if(smoke)smokeTimeout=g_timeout_add(6500,timeout,NULL);
  if(smoke){g_print("LISTENING\n");fflush(stdout);}
 }
 typedef struct {int code;char *text;} Result;
@@ -207,7 +207,7 @@ static gboolean receive(gpointer data){
  return G_SOURCE_REMOVE;
 }
 static void report(int code,const char *text){
- if(code==2)return;
+ if(code==2||code==3)return;
  Result *r=g_new(Result,1);
  r->code=code;r->text=g_strdup(text);
  g_idle_add(receive,r);

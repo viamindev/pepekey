@@ -20,7 +20,7 @@ static BOOL queryFocus(DWORD tid, GUITHREADINFO *info) {
     return GetGUIThreadInfo(tid, info);
 }
 #define GetGUIThreadInfo queryFocus
-#define waveInOpen(h, ...) (*(h) = (HWAVEIN)(UINT_PTR)1, MMSYSERR_NOERROR)
+#define waveInOpen(h, id, format, ...) ((void)(format), *(h) = (HWAVEIN)(UINT_PTR)1, MMSYSERR_NOERROR)
 #define waveInPrepareHeader(...) MMSYSERR_NOERROR
 #define waveInUnprepareHeader(...) ((void)0)
 #define waveInAddBuffer(...) MMSYSERR_NOERROR
@@ -143,6 +143,8 @@ static void run(int scenario) {
     for (int i = 0; !mic && i < 50; i++)
         pump(10);
     assert(mic && panel.window);
+    if (!hasField() || sequence == 1)
+        printf("Start #%d: native=%d UIA=%d caret=%d pending=%d problem=%d\n", sequence, !!field.edit, !!field.uia, field.caret, !!pendingHost, problem);
     if (!hold)
         keys(TRUE, TRUE, key, TRUE);
     pump(35);
@@ -155,6 +157,16 @@ static void run(int scenario) {
     draftText("Привет мир сегодня");
     draftText("Привет мир сегодня");
     draftText("Привет мир сегодня");
+    if (scenario == 6) {
+        report(3, "Привет мир");
+        pump(50);
+        if (!contains(L"Привет мир")) {
+            printf("Live input missing before the stop shortcut\n");
+            failures++;
+        }
+    }
+    if (scenario == 7)
+        missFocus = 4;
     if (!hold) {
         keys(TRUE, TRUE, key, FALSE);
         pump(45); // let the final callback arrive with Ctrl+Alt still held
@@ -162,6 +174,7 @@ static void run(int scenario) {
     keys(!hold, !hold, key, TRUE);
     for (int i = 0; (mic || processing) && i < 180; i++)
         pump(15);
+    assert(!missFocus);
     assert(!mic && !processing && lastResult && !wcscmp(lastResult, L"Привет мир сегодня!"));
     if (!contains(L"Привет мир сегодня!")) {
         failures++;
@@ -203,7 +216,7 @@ int main(int argc, char **argv) {
     assert(GetClassNameW(edit, kind, ARRAYSIZE(kind)));
     printf("%s focus class %ls\n", argv[2], kind);
     ready = TRUE;
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 8; i++)
         for (int j = 0; j < (browser ? 3 : 4); j++)
             run(i);
     printf("%s: %d / %d exact matches\n", argv[2], sequence - failures, sequence);

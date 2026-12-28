@@ -136,6 +136,12 @@ pub unsafe extern "C" fn initialize(path: *const c_char, callback: Callback) {
                 draft = None;
                 append(&mut text, words);
             }
+            // Code 2 is a mutable preview. Code 3 is the cumulative prefix the
+            // model has frozen. Append-only clients must never commit a guess
+            // merely because it happened to appear in consecutive previews.
+            if !end && changed && !text.is_empty() {
+                report(3, &text);
+            }
             if !end && (changed || draft.is_some()) {
                 let current = draft.as_ref().unwrap_or(&text);
                 if !current.is_empty() && *current != last {

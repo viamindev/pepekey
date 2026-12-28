@@ -5,7 +5,7 @@ extern void initialize(const char*, void(*)(int,const char*));
 extern void begin_session(bool,bool),samples(const float*,size_t),end_session(void);
 static dispatch_semaphore_t done;
 static void result(int code,const char *s){
- if(code==2)return;
+ if(code==2||code==3)return;
  if(code<0||!*s){fprintf(stderr,"Engine error or empty result: %s\n",s);exit(2);}
  dispatch_semaphore_signal(done);
 }
