@@ -89,6 +89,21 @@ int main(int argc, char **argv) {
     SendMessageW(a, EM_SETSEL, 5, 5);
     assert(!writePart(L"fixed") && GetWindowTextW(a, buf, 256) && !wcscmp(buf, L"other"));
     clearTarget();
+    assert(LoadLibraryW(L"msftedit.dll"));
+    HWND rich = CreateWindowW(L"RichEdit50W", L"header\r\n", WS_VISIBLE | WS_CHILD | ES_MULTILINE | 0x2000, 4,
+                              4, 380, 70, foreground, NULL, GetModuleHandleW(NULL), NULL);
+    assert(rich);
+    SetFocus(rich);
+    SendMessageW(rich, EM_SETSEL, 9999, 9999);
+    field = editable();
+    assert(field.edit == rich);
+    wchar_t r1[] = L"wrong word", r2[] = L"wrong words";
+    partial(r1);
+    partial(r2);
+    assert(typed && writePart(L"correct"));
+    assert(GetWindowTextW(rich, buf, 256) && !wcscmp(buf, L"header\r\ncorrect"));
+    clearTarget();
+    DestroyWindow(rich);
     control(ES_PASSWORD, 2);
     assert(!editable().edit);
     control(ES_READONLY, 3);

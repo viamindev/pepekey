@@ -254,7 +254,21 @@ static BOOL writePart(const wchar_t *text) {
     if (!buffer)
         return FALSE;
     DWORD first = typedEnd - (DWORD)n;
-    BOOL matches = editMessage(h, WM_GETTEXT, length + 1, (LPARAM)buffer, &copied) && copied >= typedEnd;
+    wchar_t kind[64];
+    BOOL matches = GetClassNameW(h, kind, ARRAYSIZE(kind)) &&
+                   editMessage(h, WM_GETTEXT, length + 1, (LPARAM)buffer, &copied) && copied <= length;
+    // RichEdit 2+ uses a single CR in selection positions, while WM_GETTEXT
+    // expands a paragraph to CRLF. Plain Edit and RichEdit 1 count both units.
+    if (matches && _wcsicmp(kind, L"Edit") && _wcsicmp(kind, L"RichEdit")) {
+        size_t used = 0;
+        for (size_t i = 0; i < copied; i++) {
+            buffer[used++] = buffer[i];
+            if (buffer[i] == L'\r' && i + 1 < copied && buffer[i + 1] == L'\n')
+                i++;
+        }
+        copied = used;
+    }
+    matches = matches && copied >= typedEnd;
     for (size_t i = 0; matches && i < n; i++)
         matches = buffer[first + i] == (typed[i] < 32 ? L' ' : typed[i]);
     free(buffer);
