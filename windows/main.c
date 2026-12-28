@@ -24,7 +24,8 @@ static UINT taskbar;
 static BOOL ready, processing, discard, bound;
 static DWORD ru, en, toggle, focus, sound, output, shortcut;
 static HWAVEIN mic;
-// Keep capture running across occasional slow window/provider queries.
+static HANDLE audioReady, audioStop, audioThread;
+static size_t nextBuffer;
 static WAVEHDR buffers[32];
 static int16_t pcm[ARRAYSIZE(buffers)][640];
 static wchar_t *lastResult;
@@ -142,15 +143,9 @@ static Reply *takeReply(void) {
     ReleaseSRWLockExclusive(&lock);
     return r;
 }
-static BOOL isBuffer(LPARAM l) {
-    for (size_t i = 0; i < ARRAYSIZE(buffers); i++)
-        if (l == (LPARAM)&buffers[i])
-            return TRUE;
-    return FALSE;
-}
 static void consume(WAVEHDR *b) {
     float chunk[640];
-    size_t n = b->dwBytesRecorded / 2;
+    size_t n = min(b->dwBytesRecorded / 2, ARRAYSIZE(chunk));
     framesReceived += (DWORD)n;
     for (size_t i = 0; i < n; i++) {
         int sample = ((int16_t *)b->lpData)[i];
@@ -161,19 +156,55 @@ static void consume(WAVEHDR *b) {
     if (n)
         samples(chunk, n);
 }
+// WinMM can signal once for several buffers. Drain completed buffers in
+// capture order, independently of slow accessibility calls on the UI thread.
+// Only this worker advances nextBuffer until closeInput joins it.
+static DWORD WINAPI captureAudio(void *unused) {
+    (void)unused;
+    HANDLE events[] = {audioStop, audioReady};
+    for (;;) {
+        DWORD event = WaitForMultipleObjects(ARRAYSIZE(events), events, FALSE, INFINITE);
+        if (event == WAIT_OBJECT_0)
+            return 0;
+        if (event != WAIT_OBJECT_0 + 1 || !ResetEvent(audioReady))
+            return 1;
+        for (size_t i = 0; i < ARRAYSIZE(buffers); i++) {
+            WAVEHDR *b = &buffers[nextBuffer];
+            if (!(b->dwFlags & WHDR_DONE))
+                break;
+            consume(b);
+            b->dwBytesRecorded = 0;
+            nextBuffer = (nextBuffer + 1) % ARRAYSIZE(buffers);
+            if (waveInAddBuffer(mic, b, sizeof *b))
+                return 1;
+        }
+    }
+}
 static void closeInput(BOOL flush) {
-    if (!mic)
-        return;
-    waveInReset(mic);
-    MSG msg;
-    while (PeekMessageW(&msg, window, MM_WIM_DATA, MM_WIM_DATA, PM_REMOVE))
-        if (flush && msg.wParam == (WPARAM)mic && isBuffer(msg.lParam))
-            consume((WAVEHDR *)msg.lParam);
-    for (size_t i = 0; i < ARRAYSIZE(buffers); i++)
-        if (buffers[i].dwFlags & WHDR_PREPARED)
-            waveInUnprepareHeader(mic, &buffers[i], sizeof(WAVEHDR));
-    waveInClose(mic);
-    mic = NULL;
+    if (audioThread) {
+        SetEvent(audioStop);
+        WaitForSingleObject(audioThread, INFINITE);
+        CloseHandle(audioThread);
+        audioThread = NULL;
+    }
+    if (mic) {
+        // Reset returns queued buffers, including the last partial one.
+        waveInReset(mic);
+        for (size_t i = 0; i < ARRAYSIZE(buffers); i++) {
+            WAVEHDR *b = &buffers[(nextBuffer + i) % ARRAYSIZE(buffers)];
+            if (flush && (b->dwFlags & WHDR_DONE) && b->dwBytesRecorded)
+                consume(b);
+            if (b->dwFlags & WHDR_PREPARED)
+                waveInUnprepareHeader(mic, b, sizeof *b);
+        }
+        waveInClose(mic);
+        mic = NULL;
+    }
+    if (audioReady)
+        CloseHandle(audioReady);
+    if (audioStop)
+        CloseHandle(audioStop);
+    audioReady = audioStop = NULL;
 }
 static void stop(BOOL cancel) {
     if (!mic)
@@ -199,7 +230,13 @@ static void start(void) {
         foreground = GetForegroundWindow();
     }
     WAVEFORMATEX fmt = {WAVE_FORMAT_PCM, 1, 16000, 32000, 2, 16, 0};
-    if (waveInOpen(&mic, WAVE_MAPPER, &fmt, (DWORD_PTR)window, 0, CALLBACK_WINDOW) != MMSYSERR_NOERROR) {
+    nextBuffer = 0;
+    ZeroMemory(buffers, sizeof buffers);
+    audioStop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    audioReady = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!audioStop || !audioReady)
+        goto failed;
+    if (waveInOpen(&mic, WAVE_MAPPER, &fmt, (DWORD_PTR)audioReady, 0, CALLBACK_EVENT) != MMSYSERR_NOERROR) {
         mic = NULL;
         goto failed;
     }
@@ -209,14 +246,15 @@ static void start(void) {
         if (waveInPrepareHeader(mic, b, sizeof *b) || waveInAddBuffer(mic, b, sizeof *b))
             goto failed;
     }
-    if (waveInStart(mic))
+    if (!ResetEvent(audioReady) || waveInStart(mic))
         goto failed;
     free(lastResult);
     lastResult = NULL;
     peak = 0;
     framesReceived = 0;
     begin_session(en, focus);
-    if (!SetTimer(window, WATCH, 25, NULL)) {
+    audioThread = CreateThread(NULL, 0, captureAudio, NULL, 0, NULL);
+    if (!audioThread || !SetTimer(window, WATCH, 25, NULL)) {
         stop(TRUE);
         return;
     }
@@ -501,20 +539,16 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
             free(r);
         }
         if (mic && w == WATCH) {
+            if (audioThread && WaitForSingleObject(audioThread, 0) == WAIT_OBJECT_0) {
+                stop(TRUE);
+                return 0;
+            }
             if (pendingHost)
                 recoverTarget();
             BOOL down = GetAsyncKeyState(LOWORD(shortcut)) < 0 &&
                         (keyModifiers(TRUE) & HIWORD(shortcut)) == HIWORD(shortcut);
             if (!toggle && !down)
                 stop(FALSE);
-        }
-        return 0;
-    case MM_WIM_DATA:
-        if (mic && w == (WPARAM)mic && isBuffer(l)) {
-            WAVEHDR *b = (WAVEHDR *)l;
-            consume(b);
-            if (waveInAddBuffer(mic, b, sizeof *b))
-                stop(TRUE);
         }
         return 0;
     case WM_POWERBROADCAST:

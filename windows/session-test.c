@@ -1,5 +1,6 @@
 // Isolated Windows CI desktop only. Drive the real tray message loop and hotkeys.
-// Replace just the microphone/engine with deterministic recognition callbacks.
+// Simulate the WinMM device, preserving the capture worker and event queue.
+// Short cases use fixed transcripts. The long case uses the real recognizer.
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -85,12 +86,24 @@ static BOOL queryFocus(DWORD tid, GUITHREADINFO *info) {
     return GetGUIThreadInfo(tid, info);
 }
 #define GetGUIThreadInfo queryFocus
-#define waveInOpen(h, id, format, ...) ((void)(format), *(h) = (HWAVEIN)(UINT_PTR)1, MMSYSERR_NOERROR)
+static volatile LONG queued, failQueue;
+static MMRESULT fakeAdd(WAVEHDR *b) {
+    if (InterlockedExchange(&failQueue, 0))
+        return MMSYSERR_ERROR;
+    assert(!b->dwBytesRecorded && !(b->dwFlags & WHDR_INQUEUE));
+    b->dwFlags = WHDR_PREPARED | WHDR_INQUEUE;
+    InterlockedIncrement(&queued);
+    return MMSYSERR_NOERROR;
+}
+static void fakeReset(void);
+#define waveInOpen(h, id, format, event, context, flags)                                                     \
+    ((void)(format), assert((event) && (flags) == CALLBACK_EVENT), *(h) = (HWAVEIN)(UINT_PTR)1,              \
+     MMSYSERR_NOERROR)
 #define waveInPrepareHeader(...) MMSYSERR_NOERROR
 #define waveInUnprepareHeader(...) ((void)0)
-#define waveInAddBuffer(...) MMSYSERR_NOERROR
+#define waveInAddBuffer(h, b, size) fakeAdd(b)
 #define waveInStart(...) MMSYSERR_NOERROR
-#define waveInReset(...) ((void)0)
+#define waveInReset(...) fakeReset()
 #define waveInClose(...) ((void)0)
 #define begin_session testBegin
 #define end_session testEnd
@@ -100,6 +113,12 @@ static BOOL queryFocus(DWORD tid, GUITHREADINFO *info) {
 
 #undef begin_session
 #undef end_session
+static void fakeReset(void) {
+    assert(!audioThread);
+    for (size_t i = 0; i < ARRAYSIZE(buffers); i++)
+        if (buffers[i].dwFlags & WHDR_INQUEUE)
+            buffers[i].dwFlags = WHDR_PREPARED | WHDR_DONE;
+}
 extern void begin_session(bool, bool), end_session(void);
 static const char *finalText;
 static BOOL useEngine;
@@ -432,6 +451,56 @@ static void switchUnconfirmed(void) {
     puts("Chrome: draft stayed out of the next field, full transcript copied");
 }
 
+// One device event may cover multiple buffers. Deliberately do not run the
+// main message loop here: a busy editor must not block capture or requeueing.
+static void deliverBuffers(size_t count) {
+    assert(count && count <= ARRAYSIZE(buffers) && mic && audioThread);
+    LONG target = InterlockedCompareExchange(&queued, 0, 0) + (LONG)count;
+    for (size_t i = 0; i < count; i++) {
+        assert(buffers[i].dwFlags & WHDR_INQUEUE);
+        buffers[i].dwFlags = WHDR_PREPARED | WHDR_DONE;
+    }
+    assert(SetEvent(audioReady));
+    ULONGLONG deadline = GetTickCount64() + 5000;
+    while (InterlockedCompareExchange(&queued, 0, 0) < target) {
+        assert(GetTickCount64() < deadline);
+        SwitchToThread();
+    }
+}
+static void captureUnderLoad(void) {
+    useEngine = FALSE;
+    output = COPY;
+    toggle = TRUE;
+    finalText = "Audio test";
+    assert(bindKey(presets[0]));
+    tap(TRUE, TRUE, VK_SPACE);
+    pump(80);
+    assert(mic && audioThread);
+    for (int batch = 0; batch < 4; batch++) {
+        for (size_t i = 0; i < ARRAYSIZE(buffers); i++)
+            buffers[i].dwBytesRecorded = buffers[i].dwBufferLength;
+        deliverBuffers(ARRAYSIZE(buffers));
+    }
+    // The device returns this incomplete buffer on reset, without a prior event.
+    pcm[0][0] = 12345;
+    buffers[0].dwBytesRecorded = 34;
+    tap(TRUE, TRUE, VK_SPACE);
+    pump(120);
+    assert(!mic && !processing && !audioThread && !audioReady && !audioStop);
+    assert(framesReceived == 4 * ARRAYSIZE(buffers) * ARRAYSIZE(pcm[0]) + 17 && peak == 12345);
+    tap(TRUE, TRUE, VK_SPACE);
+    pump(80);
+    assert(mic && audioThread);
+    InterlockedExchange(&failQueue, 1);
+    buffers[0].dwBytesRecorded = 2;
+    buffers[0].dwFlags = WHDR_PREPARED | WHDR_DONE;
+    assert(SetEvent(audioReady));
+    for (int i = 0; (mic || processing) && i < 80; i++)
+        pump(15);
+    assert(!mic && !processing && !audioThread && !audioReady && !audioStop && discard && !failQueue);
+    puts("Capture worker: 128 buffers without UI dispatch, partial tail and device failure cleanup OK");
+}
+
 // Feed a known 16 kHz PCM stream to the production engine. The UI stays
 // responsive and must have typed live text before we request the final result.
 static void realSpeech(void) {
@@ -452,12 +521,24 @@ static void realSpeech(void) {
     assert(mic);
     FILE *f = fopen("target/fixture.pcm", "rb");
     assert(f);
-    WAVEHDR chunk = {.lpData = (LPSTR)pcm[0]};
-    while ((chunk.dwBytesRecorded = (DWORD)fread(chunk.lpData, 1, sizeof pcm[0], f)) > 0) {
-        consume(&chunk);
+    ULONGLONG bytes = 0;
+    for (;;) {
+        size_t count = 0;
+        for (; count < ARRAYSIZE(buffers); count++) {
+            WAVEHDR *b = &buffers[count];
+            b->dwBytesRecorded = (DWORD)fread(b->lpData, 1, b->dwBufferLength, f);
+            if (!b->dwBytesRecorded)
+                break;
+            bytes += b->dwBytesRecorded;
+        }
+        if (!count)
+            break;
+        deliverBuffers(count);
         pump(0);
+        if (count < ARRAYSIZE(buffers))
+            break;
     }
-    assert(feof(f) && framesReceived >= 720u * 16000u);
+    assert(feof(f) && framesReceived >= 720u * 16000u && framesReceived * 2 == bytes);
     fclose(f);
     for (int i = 0; i < 9000; i++) {
         pump(20);
@@ -555,6 +636,7 @@ int main(int argc, char **argv) {
         for (int j = 0; j < (browser ? 3 : 4); j++)
             run(i);
     printf("%s: %d / %d exact matches\n", argv[2], sequence - failures, sequence);
+    captureUnderLoad();
     realSpeech();
     if (browser) {
         moveAfterCorrection();
