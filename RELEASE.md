@@ -1,3 +1,16 @@
+## VoxKey 1.5.1 · macOS 14+ · Apple Silicon
+
+Исправили смену сочетания клавиш. Если macOS перехватывает нажатие, откройте «Изменить сочетание», выберите модификаторы и клавишу мышью, затем нажмите «Сохранить». При отмене или ошибке регистрации прежнее сочетание сохраняется.
+
+Сборка без Developer ID и нотариального заверения. После обновления может понадобиться повторно добавить VoxKey в «Универсальный доступ».
+
+[Windows x64 · 1.5.0](https://github.com/viamindev/voxkey/releases/tag/v1.5.0)
+
+## English
+
+Fixed shortcut editing on macOS. If the system intercepts your keystroke, open Change shortcut, select modifiers and a key with the mouse, then click Save. Canceling or choosing an unavailable combination keeps the previous shortcut.
+
+This preview has no Developer ID signature or Apple notarization. You may need to remove and re-add VoxKey in Accessibility after updating.
 ## VoxKey 1.5.0 · macOS 14+ · Apple Silicon / Windows x64
 
 Новая лента реагирует на голос и учитывает настройку уменьшения движения. Для Windows распакуйте весь архив **VoxKey-1.5.0-windows-x64.zip** и запустите VoxKey.exe. Ctrl + Alt + Space начинает и останавливает диктовку. Версия экспериментальная, проверена через Wine.

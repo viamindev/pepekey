@@ -11,6 +11,8 @@
 | macOS 14+ · Apple Silicon | Распакуйте ZIP и перенесите VoxKey в «Программы». Разрешите микрофон и «Универсальный доступ». | Удерживайте **⌃⌥Пробел** во время речи. |
 | Windows 10/11 · x64 · экспериментальная | Распакуйте всю папку, оставьте `models` рядом с `VoxKey.exe` и запустите EXE. Разрешите микрофон. | Нажмите **Ctrl + Alt + Space** для начала и ещё раз для остановки. |
 
+На Mac откройте «Изменить сочетание», нажмите нужные клавиши или выберите их мышью и нажмите «Сохранить».
+
 В меню выберите язык диктовки, режим записи, шумоподавление и способ ввода. Язык интерфейса меняется отдельно. Лимит записи — 5 минут. Если автоматический ввод прервался, проверьте поле перед вставкой. Полный текст заменяет содержимое буфера обмена, а часть фразы может остаться в поле.
 
 **Тестовые сборки без подписи издателя.** Gatekeeper или SmartScreen могут предупредить о запуске. Windows-версия проверена через Wine на WAV-файлах. Для ввода во время речи в режиме удержания на Windows выберите F8 или F9. При зажатых модификаторах ввод откладывается.
@@ -34,6 +36,8 @@ Offline Russian and English dictation for macOS and Windows. VoxKey lives in the
 | --- | --- | --- |
 | macOS 14+ · Apple Silicon | Unzip, move VoxKey to Applications and allow microphone and Accessibility access. | Hold **⌃⌥Space** while speaking. |
 | Windows 10/11 · x64 · experimental | Extract the whole folder, keep `models` beside `VoxKey.exe`, run the EXE and allow microphone access. | Press **Ctrl + Alt + Space** to start and again to stop. |
+
+On Mac, open Change shortcut, press the new keys or select them with the mouse, then click Save.
 
 Choose the dictation language, recording mode, voice focus and output from the menu. Interface language is independent. Recordings stop after five minutes. If typing stops, the full transcript replaces the clipboard. Check the field before pasting to avoid duplicating a partial edit.
 

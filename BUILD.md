@@ -56,3 +56,10 @@ Each row reports language, audio duration, wall time and process CPU time in sec
 The paced run delivers a block every 40 ms, with a shorter final block. Across three runs per language the median wall times were 4.018 s RU and 3.902 s EN, and median CPU times were 0.963 s and 0.917 s. Divide CPU time by wall time for single-core utilization. Subtract audio duration from wall time for finalization delay. Neither mode includes microphone capture, the animation, or typing. Results reflect two short clips, not general accuracy or performance on Windows.
 
 The [whisper.cpp memory table](https://github.com/ggml-org/whisper.cpp#memory-usage) describes standard Tiny weights. [SpeakUp's M2 Metal estimate](https://getspeakup.app/blog/whisper-cpp-benchmark-mac/) gives RTF 0.02, equivalent to about 50× real time. These are external reference points. The backends, memory accounting, audio and packaging differ. No competing software or models were downloaded for the benchmark.
+
+## Mac shortcut picker
+
+After building the app, run the following isolated UI test. It briefly registers Control–Command–Space and Control–Option–Shift–V and requires both shortcuts to be available. It uses its own preferences and never opens the microphone.
+
+    clang -fobjc-arc ShortcutTest.m target/release/libvoxkey.a -framework Cocoa -framework AVFoundation -framework Carbon -framework AudioToolbox -framework ApplicationServices -o target/ShortcutTest
+    target/ShortcutTest

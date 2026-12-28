@@ -53,6 +53,7 @@ static BOOL systemShortcut(UInt32 code,UInt32 mods){
  }
  return NO;
 }
+#import "Shortcut.h"
 static OSStatus handle(EventHandlerCallRef handler,EventRef e,void *ctx){
  [app press:GetEventKind(e)==kEventHotKeyPressed];return noErr;
 }
@@ -72,10 +73,8 @@ static void report(int code,const char *s){
  dispatch_async(dispatch_get_main_queue(),^{[app result:code text:text];});
 }
 @implementation Menu
--(BOOL)bind:(UInt32)c mods:(UInt32)m restoring:(BOOL)restoring {
- // An existing shortcut may work even when macOS lists it as symbolic.
- // On upgrade let RegisterEventHotKey decide whether we can reclaim it.
- if(!restoring&&systemShortcut(c,m))return NO;
+-(BOOL)bind:(UInt32)c mods:(UInt32)m {
+ // The symbolic shortcut list is advisory. Only a registration failure blocks saving.
  EventHotKeyRef next=NULL;
  if(RegisterEventHotKey(c,m,(EventHotKeyID){'TASR',1},GetApplicationEventTarget(),0,&next)!=noErr)return NO;
  if(key)UnregisterEventHotKey(key);
@@ -92,7 +91,7 @@ static void report(int code,const char *s){
  on=tone(YES);off=tone(NO);
  EventTypeSpec events[]={{kEventClassKeyboard,kEventHotKeyPressed},{kEventClassKeyboard,kEventHotKeyReleased}};
  if(!testing&&InstallApplicationEventHandler(handle,2,events,NULL,NULL)==noErr)
- [self bind:[D integerForKey:@"code"] mods:[D integerForKey:@"mods"] restoring:YES];
+ [self bind:[D integerForKey:@"code"] mods:[D integerForKey:@"mods"]];
  [self showRU:@"Загрузка модели…" en:@"Loading model…"];
  [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(sleep:) name:NSWorkspaceWillSleepNotification object:nil];
  initialize([NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"models"].fileSystemRepresentation,report);
@@ -208,31 +207,35 @@ static void report(int code,const char *s){
  case 10:[NSApp terminate:nil];break;
  }
 }
--(void)shortcut{
+-(void)shortcut {
+ if(waiting||busy||mic)return;
  waiting=YES;
- NSAlert *a=[NSAlert new];a.messageText=UI(@"Нажмите сочетание клавиш", @"Press a shortcut");
- a.informativeText=UI(@"Используйте ⌃, ⌥ или ⌘ вместе с буквой, цифрой или пробелом.", @"Use ⌃, ⌥ or ⌘ with a letter, number or Space.");
- [a addButtonWithTitle:UI(@"Отмена", @"Cancel")];
+ NSAlert *alert=[NSAlert new];
+ alert.messageText=UI(@"Сочетание для диктовки",@"Dictation shortcut");
+ alert.informativeText=UI(@"Нажмите сочетание или выберите клавиши мышью. Повторный клик снимает выбор.",@"Press a shortcut or choose the keys below. Click a modifier again to deselect it.");
+ NSButton *save=[alert addButtonWithTitle:UI(@"Сохранить",@"Save")];
+ [alert addButtonWithTitle:UI(@"Отмена",@"Cancel")].keyEquivalent=@"\e";
+ ShortcutPicker *picker=[[ShortcutPicker alloc]initWithSave:save];
+ alert.accessoryView=picker;
  id monitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent*(NSEvent *e){
- if(e.keyCode==53){[NSApp abortModal];return nil;}
- NSUInteger f=e.modifierFlags;UInt32 m=0;NSMutableString *label=[NSMutableString new];
- if(f&NSEventModifierFlagControl){m|=controlKey;[label appendString:@"⌃"];}
- if(f&NSEventModifierFlagOption){m|=optionKey;[label appendString:@"⌥"];}
- if(f&NSEventModifierFlagShift){m|=shiftKey;[label appendString:@"⇧"];}
- if(f&NSEventModifierFlagCommand){m|=cmdKey;[label appendString:@"⌘"];}
- NSString *s=e.charactersIgnoringModifiers.uppercaseString;
- if(!(m&~shiftKey)||!s.length||(e.keyCode!=49&&[s rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet].location==NSNotFound)){NSBeep();return nil;}
- if(m==cmdKey&&[@[@(kVK_ANSI_C),@(kVK_ANSI_V),@(kVK_ANSI_X),@(kVK_ANSI_Z),@(kVK_ANSI_A),@(kVK_ANSI_Q)] containsObject:@(e.keyCode)]){
-  a.informativeText=UI(@"Стандартная команда macOS. Добавьте ⌥ или ⌃.",@"Standard macOS command. Add ⌥ or ⌃.");
-  NSBeep();return nil;
- }
- [label appendString:e.keyCode==49?@"Space":s];
- if(!(self->key&&e.keyCode==[D integerForKey:@"code"]&&m==[D integerForKey:@"mods"])&&![self bind:e.keyCode mods:m restoring:NO]){
- a.informativeText=UI(@"Сочетание занято. Попробуйте другое.", @"That shortcut is in use. Try another one.");NSBeep();return nil;}
- [D setInteger:e.keyCode forKey:@"code"];[D setInteger:m forKey:@"mods"];[D setObject:label forKey:@"label"];
- [NSApp abortModal];return nil;
+  if(e.window!=alert.window||NSApp.modalWindow!=alert.window)return e;
+  return [picker capture:e];
  }];
- [NSApp activateIgnoringOtherApps:YES];[a runModal];[NSEvent removeMonitor:monitor];waiting=NO;[self refreshStatus];
+ [NSApp activateIgnoringOtherApps:YES];
+ while([alert runModal]==NSAlertFirstButtonReturn){
+  UInt32 c=picker.code,m=picker.mods;
+  if(key&&c==[D integerForKey:@"code"]&&m==[D integerForKey:@"mods"])break;
+  if(![self bind:c mods:m]){
+   picker.hint.stringValue=UI(@"Не удалось назначить сочетание. Выберите другое.",@"Could not register this shortcut. Choose another one.");
+   continue;
+  }
+  [D setInteger:c forKey:@"code"];[D setInteger:m forKey:@"mods"];[D setObject:picker.label forKey:@"label"];
+  break;
+ }
+ [NSEvent removeMonitor:monitor];
+ edge(false,false,false);
+ waiting=NO;
+ [self refreshStatus];
 }
 -(void)press:(BOOL)down{
  if(test)return;
