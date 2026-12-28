@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['linux/**', 'src/**', 'Cargo.*', 'Motion.h', 'Ribbon.h', 'build-linux.sh', '.github/workflows/linux.yml']
+    paths: ['linux/**', 'src/**', 'Cargo.*', 'Motion.h', 'Ribbon.h', 'build-linux.sh', 'scripts/models.sh', 'models.sha256', 'LICENSE*', 'NOTICE.md', 'THIRD-PARTY.txt', '.github/workflows/linux.yml']
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: |
@@ -27,7 +27,7 @@ jobs:
           diff -qr /opt/voxkey "$RUNNER_TEMP/voxkey"
           dbus-run-session -- xvfb-run -a bash linux/smoke.sh
           sudo dpkg -r voxkey
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: voxkey-linux
           path: dist/VoxKey-*-linux-*

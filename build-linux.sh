@@ -15,7 +15,7 @@ cc -O2 -Wall -Wno-deprecated-declarations linux/main.c target/release/libvoxkey.
  $(pkg-config --cflags --libs gtk+-3.0 keybinder-3.0) -ldl -lpthread -lm -o "$app/voxkey"
 strip "$app/voxkey"
 cp linux/voxkey.png LICENSE LICENSE-nnnoiseless NOTICE.md THIRD-PARTY.txt "$app/"
-while read -r hash file; do cp "models/$file" "$app/models/"; done < models.sha256
+while read -r hash file; do install -m 0644 "models/$file" "$app/models/"; done < models.sha256
 cp linux/voxkey.desktop "$pkg/usr/share/applications/"
 cp linux/voxkey.png "$pkg/usr/share/icons/hicolor/128x128/apps/"
 cat >"$pkg/DEBIAN/control" <<CONTROL
@@ -28,5 +28,5 @@ Description: Offline English and Russian dictation to the clipboard
 CONTROL
 out="VoxKey-$version-linux-x86_64"
 dpkg-deb --root-owner-group -Zgzip --build "$pkg" "dist/$out.deb"
-tar czf "dist/$out.tar.gz" -C "$pkg/opt" voxkey
+tar --owner=0 --group=0 --numeric-owner -czf "dist/$out.tar.gz" -C "$pkg/opt" voxkey
 (cd dist; for file in "$out.deb" "$out.tar.gz"; do sha256sum "$file" > "$file.sha256"; done)

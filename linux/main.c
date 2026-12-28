@@ -15,7 +15,7 @@ static GtkWidget *window,*button,*label,*language,*noise,*ribbon;
 static GtkStatusIcon *tray;
 static GtkApplication *app;
 static char *root,*config;
-static gboolean ru,ready,processing,recording,smoke,hotkey;
+static gboolean ru,ready,processing,recording,smoke,hotkey,pendingToggle;
 static int failure;
 static guint animation,limit,source;
 static GPid recorder;
@@ -150,7 +150,7 @@ static gboolean receive(gpointer data){
   if(smoke)g_application_quit(G_APPLICATION(app));
  }else if(!msg->code){
   ready=TRUE;status(hotkey?"Ctrl + Alt + Space":UI("Готово","Ready"));
-  if(smoke)toggle();
+  if(smoke||pendingToggle){pendingToggle=FALSE;toggle();}
  }else{
   processing=FALSE;
   if(smoke){
@@ -229,6 +229,16 @@ static void activate(GtkApplication *application,gpointer unused){
  initialize(models,report);
  g_free(models);
 }
+// Desktop shortcuts can call voxkey --toggle even on a Wayland session.
+static int command_line(GApplication *application,GApplicationCommandLine *cmd,gpointer data){
+ gboolean requested=g_variant_dict_contains(g_application_command_line_get_options_dict(cmd),"toggle");
+ if(!window||!requested)g_application_activate(application);
+ if(requested){
+  if(ready)toggle();
+  else if(!failure)pendingToggle=!pendingToggle;
+ }
+ return 0;
+}
 int main(int argc,char **argv){
  smoke=argc==2&&!strcmp(argv[1],"--smoke-test");
  if(smoke&&(!g_getenv("PULSE_SOURCE")||!g_str_has_suffix(g_getenv("PULSE_SOURCE"),".monitor")))return 6;
@@ -237,7 +247,9 @@ int main(int argc,char **argv){
  root=g_path_get_dirname(exe);g_free(exe);
  config=g_build_filename(g_get_user_config_dir(),"voxkey.conf",NULL);
  ru=g_str_has_prefix(g_get_language_names()[0],"ru");
- app=gtk_application_new("dev.viamind.VoxKey",smoke?G_APPLICATION_NON_UNIQUE:0);
+ app=gtk_application_new("dev.viamind.VoxKey",smoke?G_APPLICATION_NON_UNIQUE:G_APPLICATION_HANDLES_COMMAND_LINE);
+ g_application_add_main_option(G_APPLICATION(app),"toggle",0,G_OPTION_FLAG_NONE,G_OPTION_ARG_NONE,"Start or stop dictation",NULL);
+ g_signal_connect(app,"command-line",G_CALLBACK(command_line),NULL);
  g_signal_connect(app,"activate",G_CALLBACK(activate),NULL);
  int rc=g_application_run(G_APPLICATION(app),smoke?1:argc,argv);
  if(recorder)kill(recorder,SIGTERM);
