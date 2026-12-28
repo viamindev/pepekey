@@ -36,12 +36,14 @@ FieldTest must stay in the foreground. Switching apps during the test deliberate
 
 ## Windows x64
 
-Cross-build from macOS with Rust, LLVM-MinGW (UCRT) on PATH, curl, shasum and zip. The build reuses the same pinned models and offline Rust engine.
+Cross-build from macOS with Rust, LLVM-MinGW (UCRT) and NSIS 3 (makensis) on PATH, curl, shasum and zip. The build reuses the same pinned models and offline Rust engine.
 
     rustup target add x86_64-pc-windows-gnu
     ./build-windows.sh
 
-Extract the complete archive. Run `VoxKey.exe --preview` for a synthetic ribbon animation or `VoxKey.exe --test C:\fixtures` for the two mono WAVs described above. Neither mode opens the microphone. Exit 0 indicates success. Check physical capture, shortcuts and UI Automation typing separately on Windows. The app stores preferences in HKCU\Software\VoxKey. Live output appends stable words without deleting previous text. A changed prefix or unsupported control sends the full result to the clipboard. Clipboard history and sync may retain that text.
+The script packages a portable ZIP and a per-user NSIS installer in dist/, each with a SHA-256 file. Setup installs into `%LOCALAPPDATA%\Programs\VoxKey` and creates a Start menu shortcut. Exit VoxKey before updating or uninstalling. Setup and Uninstall both accept `/S` for unattended testing. The uninstaller preserves settings and unrecognized files.
+
+Extract the complete portable archive or run Setup. Run `VoxKey.exe --preview` for a synthetic ribbon animation or `VoxKey.exe --test C:\fixtures` for the two mono WAVs described above. Neither mode opens the microphone. Exit 0 indicates success. Check physical capture, shortcuts and UI Automation typing separately on Windows. The app stores preferences in HKCU\Software\VoxKey. Live output appends stable words without deleting previous text. A changed prefix or unsupported control sends the full result to the clipboard. Clipboard history and sync may retain that text.
 
 ## Benchmark
 
@@ -54,8 +56,6 @@ Measured with the release library on Apple M2 using the two synthetic 16 kHz WAV
 Each row reports language, audio duration, wall time and process CPU time in seconds. Each mode discards one warm-up per language. Voice focus is enabled. The batch run feeds 640-sample blocks as fast as possible. Median wall times across seven runs were 0.254 s RU and 0.257 s EN. Divide audio duration by wall time for throughput. Peak RSS (148.4 MB, decimal) includes model loading in the batch process.
 
 The paced run delivers a block every 40 ms, with a shorter final block. Across three runs per language the median wall times were 4.018 s RU and 3.902 s EN, and median CPU times were 0.963 s and 0.917 s. Divide CPU time by wall time for single-core utilization. Subtract audio duration from wall time for finalization delay. Neither mode includes microphone capture, the animation, or typing. Results reflect two short clips, not general accuracy or performance on Windows.
-
-The [whisper.cpp memory table](https://github.com/ggml-org/whisper.cpp#memory-usage) describes standard Tiny weights. [SpeakUp's M2 Metal estimate](https://getspeakup.app/blog/whisper-cpp-benchmark-mac/) gives RTF 0.02, equivalent to about 50× real time. These are external reference points. The backends, memory accounting, audio and packaging differ. No competing software or models were downloaded for the benchmark.
 
 ## Mac shortcut picker
 

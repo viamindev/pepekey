@@ -262,7 +262,7 @@ static void menu(void) {
     }
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, 0, 99, UI("Выйти", "Quit"));
-    AppendMenuW(m, MF_GRAYED, 0, L"VoxKey 1.5.0");
+    AppendMenuW(m, MF_GRAYED, 0, L"VoxKey 1.5.1");
     POINT p;
     GetCursorPos(&p);
     SetForegroundWindow(window);

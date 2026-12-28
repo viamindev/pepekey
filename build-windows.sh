@@ -23,3 +23,9 @@ archive="VoxKey-$version-windows-x64.zip"
 mv "$tmp/$archive" dist/
 (cd dist; shasum -a 256 "$archive" > "$archive.sha256")
 echo "$app" > target/latest-windows
+setup="VoxKey-$version-windows-x64-setup.exe"
+command -v makensis >/dev/null || { echo "NSIS 3 is required for the Windows installer" >&2; exit 1; }
+makensis -V2 -DVERSION="$version" -DPAYLOAD="$app" -DSETUP="$tmp/$setup" \
+  -DSIZE_KB="$(du -sk "$app" | awk '{print $1}')" windows/setup.nsi
+mv "$tmp/$setup" dist/
+(cd dist; shasum -a 256 "$setup" > "$setup.sha256")

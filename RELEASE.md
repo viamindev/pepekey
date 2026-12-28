@@ -1,16 +1,27 @@
-## VoxKey 1.5.1 · macOS 14+ · Apple Silicon
+## VoxKey 1.5.1 · Windows x64 / macOS 14+ Apple Silicon
+
+**Windows** · Запустите **VoxKey-1.5.1-windows-x64-setup.exe** для установки без прав администратора. Ярлык появится в меню «Пуск». Для запуска без установки распакуйте **VoxKey-1.5.1-windows-x64.zip** целиком. Ctrl + Alt + Space начинает и останавливает диктовку.
+
+Windows-версия экспериментальная. Установка и распознавание проверены через Wine. Микрофон и ввод в приложениях на настоящей Windows ещё не проверены. Установщик без подписи, возможны предупреждения SmartScreen.
+
+**Mac** · Распакуйте **VoxKey-1.5.1-arm64.zip** и перенесите VoxKey в «Программы».
 
 Исправили смену сочетания клавиш. Если macOS перехватывает нажатие, откройте «Изменить сочетание», выберите модификаторы и клавишу мышью, затем нажмите «Сохранить». При отмене или ошибке регистрации прежнее сочетание сохраняется.
 
 Сборка без Developer ID и нотариального заверения. После обновления может понадобиться повторно добавить VoxKey в «Универсальный доступ».
 
-[Windows x64 · 1.5.0](https://github.com/viamindev/voxkey/releases/tag/v1.5.0)
-
 ## English
+
+**Windows** · Run **VoxKey-1.5.1-windows-x64-setup.exe** to install for the current user without admin rights. Launch VoxKey from Start. For portable use, extract **VoxKey-1.5.1-windows-x64.zip** in full. Ctrl + Alt + Space starts and stops dictation.
+
+The experimental Windows build was tested under Wine for installation and recognition. Physical microphone capture and typing still need testing on native Windows. The installer is unsigned and SmartScreen may warn on launch.
+
+**Mac** · Unzip **VoxKey-1.5.1-arm64.zip** and move VoxKey to Applications.
 
 Fixed shortcut editing on macOS. If the system intercepts your keystroke, open Change shortcut, select modifiers and a key with the mouse, then click Save. Canceling or choosing an unavailable combination keeps the previous shortcut.
 
 This preview has no Developer ID signature or Apple notarization. You may need to remove and re-add VoxKey in Accessibility after updating.
+
 ## VoxKey 1.5.0 · macOS 14+ · Apple Silicon / Windows x64
 
 Новая лента реагирует на голос и учитывает настройку уменьшения движения. Для Windows распакуйте весь архив **VoxKey-1.5.0-windows-x64.zip** и запустите VoxKey.exe. Ctrl + Alt + Space начинает и останавливает диктовку. Версия экспериментальная, проверена через Wine.

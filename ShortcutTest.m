@@ -19,7 +19,7 @@ static void clickPicker(BOOL cancel,BOOL keyboard){
   if(keyboard){
    NSEvent *e=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagOption|NSEventModifierFlagControl|NSEventModifierFlagShift timestamp:0 windowNumber:window.windowNumber context:nil characters:@"v" charactersIgnoringModifiers:@"v" isARepeat:NO keyCode:kVK_ANSI_V];
    [NSApp sendEvent:e];
-   assert([picker.label isEqual:@"⌃⌥⇧V"]);
+   assert(picker.code==kVK_ANSI_V&&picker.mods==(controlKey|optionKey|shiftKey));
   }else{
    [picker.buttons[1] performClick:nil];[picker.buttons[3] performClick:nil];
    NSLog(@"Picker label %@ enabled %d",picker.label,picker.save.enabled);
@@ -41,7 +41,16 @@ int main(void){@autoreleasepool{
  clickPicker(NO,NO);
  assert([[D stringForKey:@"label"] isEqual:@"⌃⌘Space"]);
  clickPicker(NO,YES);
- assert([[D stringForKey:@"label"] isEqual:@"⌃⌥⇧V"]);
+ assert([D integerForKey:@"code"]==kVK_ANSI_V&&[D integerForKey:@"mods"]==(controlKey|optionKey|shiftKey));
+ [D setInteger:255 forKey:@"code"];[D setObject:@"⌃⌥⇧Я" forKey:@"label"];
+ NSButton *save=[NSButton new];
+ ShortcutPicker *legacy=[[ShortcutPicker alloc]initWithSave:save];
+ assert([legacy.label isEqual:@"⌃⌥⇧Я"]);
+ [legacy selectCode:kVK_ANSI_Semicolon mods:controlKey];
+ assert(legacy.code==kVK_ANSI_Semicolon&&save.enabled);
+ [legacy selectCode:kVK_ANSI_Keypad7 mods:cmdKey];
+ assert([legacy.label isEqual:@"⌘Num 7"]);
+ [legacy selectCode:kVK_F8 mods:0];assert([legacy.label isEqual:@"F8"]&&save.enabled);
  [app applicationWillTerminate:[NSNotification notificationWithName:NSApplicationWillTerminateNotification object:NSApp]];
  for(NSString *k in @[@"code",@"mods",@"label"])[D removeObjectForKey:k];
  NSLog(@"Shortcut cancel, symbolic shortcut, mouse selection, keyboard capture and rebinding OK");
