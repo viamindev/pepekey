@@ -68,14 +68,30 @@ static BOOL waitForSelection(IUIAutomationTextRange *range, const wchar_t *old, 
     }
 }
 
-// SendInput queues events. Do not let the next preview mistake the selection
-// we just made for a new selection by the user. Never dispatch a second time.
-static BOOL waitForCaret(void) {
-    ULONGLONG until = GetTickCount64() + 80;
+static BOOL beforeCaret(IUIAutomationTextRange *range, const wchar_t *expected) {
+    int moved = 0, count = (int)wcslen(expected);
+    return SUCCEEDED(IUIAutomationTextRange_MoveEndpointByUnit(range, TextPatternRangeEndpoint_Start,
+                                                               TextUnit_Character, -count, &moved)) &&
+           moved == -count && matchesText(range, expected);
+}
+
+// SendInput only queues events. A page may cancel beforeinput or publish a
+// stale selection. Confirm the new text in the same editor without replaying it.
+static BOOL waitForCaret(const wchar_t *expected, DWORD timeout) {
+    ULONGLONG until = GetTickCount64() + timeout;
     for (;;) {
-        if (sameField())
-            return TRUE;
-        if ((problem != SELECTED && problem != BUSY) || GetTickCount64() >= until)
+        if (sameField()) {
+            if (!expected)
+                return TRUE;
+            BOOL empty;
+            IUIAutomationTextRange *range = selection(field.uia, &empty);
+            BOOL matches = range && empty && beforeCaret(range, expected);
+            if (range)
+                IUIAutomationTextRange_Release(range);
+            if (matches)
+                return TRUE;
+        }
+        if (problem == MOVED || problem == PROTECTED_FIELD || GetTickCount64() >= until)
             return FALSE;
         Sleep(8);
     }
@@ -109,32 +125,24 @@ static BOOL reviseUIA(const wchar_t *next) {
         }
         BOOL empty;
         IUIAutomationTextRange *caret = selection(field.uia, &empty), *range = NULL;
-        int moved = 0;
         BOOL matches = caret && empty && SUCCEEDED(IUIAutomationTextRange_Clone(caret, &range)) && range &&
-                       SUCCEEDED(IUIAutomationTextRange_MoveEndpointByUnit(
-                           range, TextPatternRangeEndpoint_Start, TextUnit_Character, -(int)n, &moved)) &&
-                       moved == -(int)n && matchesText(range, old);
+                       beforeCaret(range, old);
         BOOL ok = FALSE;
         if (matches && sameField() && !modifiersHeld() && SUCCEEDED(IUIAutomationTextRange_Select(range))) {
             BOOL selected = waitForSelection(range, old, 220);
             if (selected && !modifiersHeld()) {
-                if (unicodeBatch(replacement, count)) {
-                    // Track the dispatched text even when the UIA snapshot
-                    // lags. Subsequent writes require a collapsed caret.
-                    field.replacingUntil = GetTickCount64() + 1200;
-                    ok = waitForCaret() || problem == BUSY;
-                } else {
-                    if (selectedOwnText(range, old))
-                        IUIAutomationTextRange_Select(caret);
-                    problem = REFUSED;
+                ok = unicodeBatch(replacement, count) && waitForCaret(replacement, 650);
+                if (!ok) {
+                    InputProblem reason = problem;
+                    if (selectedOwnText(range, old) && SUCCEEDED(IUIAutomationTextRange_Select(caret)))
+                        waitForCaret(NULL, 120);
+                    problem = (reason == MOVED || reason == PROTECTED_FIELD) ? reason : REFUSED;
                 }
             } else {
                 // Select may complete late. Undo only our exact verified span,
                 // and never send a delayed replacement after the deadline.
-                if (waitForSelection(range, old, 280) && SUCCEEDED(IUIAutomationTextRange_Select(caret))) {
-                    field.replacingUntil = GetTickCount64() + 1200;
-                    waitForCaret();
-                }
+                if (waitForSelection(range, old, 280) && SUCCEEDED(IUIAutomationTextRange_Select(caret)))
+                    waitForCaret(NULL, 120);
                 problem = BUSY;
             }
         } else if (problem == NO_PROBLEM) {

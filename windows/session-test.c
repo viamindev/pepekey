@@ -18,6 +18,14 @@ static int failedReads, staleCaret;
 static DWORD delayedSelection;
 static ULONGLONG hideSelectionUntil, staleUntil;
 static DWORD delayCaret;
+static BOOL hideCaret;
+static HRESULT getSelection(IUIAutomationTextPattern *pattern, IUIAutomationTextRangeArray **ranges) {
+    if (hideCaret) {
+        *ranges = NULL;
+        return E_FAIL;
+    }
+    return IUIAutomationTextPattern_GetSelection(pattern, ranges);
+}
 static HRESULT readRange(IUIAutomationTextRange *range, int limit, BSTR *text) {
     if (failedReads || GetTickCount64() < hideSelectionUntil) {
         if (failedReads)
@@ -55,6 +63,8 @@ static UINT sendKeys(UINT n, INPUT *keys, int size) {
     return sent;
 }
 #undef IUIAutomationTextRange_GetText
+#undef IUIAutomationTextPattern_GetSelection
+#define IUIAutomationTextPattern_GetSelection getSelection
 #undef IUIAutomationTextRange_Select
 #undef IUIAutomationTextRange_CompareEndpoints
 #define IUIAutomationTextRange_GetText readRange
@@ -254,6 +264,7 @@ static void run(int scenario) {
     finalText = scenario == 8 ? "Привет" : punctuation ? "Привет, мир сегодня!" : "Привет мир сегодня!";
     if (scenario == 4)
         missFocus = 4;
+    hideCaret = browser && revised && sequence % 3 == 1;
     keys(chord, chord, key, FALSE);
     for (int i = 0; !mic && i < 50; i++)
         pump(10);
@@ -264,6 +275,10 @@ static void run(int scenario) {
     if (!hold)
         keys(TRUE, TRUE, key, TRUE);
     pump(35);
+    if (hideCaret) {
+        assert(field.uia && !field.caret);
+        hideCaret = FALSE;
+    }
     const char *first = revised ? "Другой мир" : "Привет мир";
     if (scenario == 5)
         missFocus = 1;
@@ -272,8 +287,7 @@ static void run(int scenario) {
     draftText(first);
     if (revised) {
         printf("Revision in session %d: caret=%d, preview=%d\n", sequence, field.caret, !!typed);
-        if (!browser || field.caret)
-            assert(contains(L"Другой"));
+        assert((!browser || field.caret) && contains(L"Другой"));
     }
     draftText("Привет мир сегодня");
     draftText("Привет мир сегодня");
@@ -358,6 +372,56 @@ static void moveAfterCorrection(void) {
     pump(300);
     assert(contains(L""));
     puts("Chrome: focus moved immediately after replacement, new field untouched");
+}
+
+static void refusedCorrection(void) {
+    useEngine = FALSE;
+    output = LIVE;
+    toggle = TRUE;
+    assert(bindKey(presets[0]));
+    reset();
+    finalText = "Blocked replacement";
+    tap(TRUE, TRUE, VK_SPACE);
+    pump(100);
+    assert(mic && hasField());
+    for (int i = 0; i < 3; i++)
+        draftText("Unchanged draft");
+    assert(contains(L"Unchanged"));
+    tap(TRUE, TRUE, VK_SPACE);
+    for (int i = 0; (mic || processing) && i < 180; i++)
+        pump(15);
+    assert(!mic && !processing && contains(L"Unchanged") && clipboardMatches(L"Blocked replacement"));
+    Field after = editable();
+    assert(after.uia && after.caret);
+    releaseField(&after);
+    puts("Chrome: page canceled beforeinput, no remaining selection, full transcript copied");
+}
+
+static void switchUnconfirmed(void) {
+    useEngine = FALSE;
+    output = LIVE;
+    toggle = TRUE;
+    assert(bindKey(presets[0]));
+    reset();
+    hideCaret = TRUE;
+    finalText = "Private words Public words";
+    tap(TRUE, TRUE, VK_SPACE);
+    pump(100);
+    assert(mic && field.uia && !field.caret);
+    for (int i = 0; i < 3; i++)
+        draftText("Private words");
+    assert(!typed && lastTranscript && contains(L""));
+    hideCaret = FALSE;
+    reset();
+    for (int i = 0; i < 3; i++)
+        draftText(finalText);
+    assert(incomplete && contains(L"Public"));
+    tap(TRUE, TRUE, VK_SPACE);
+    for (int i = 0; (mic || processing) && i < 180; i++)
+        pump(15);
+    assert(!mic && !processing && contains(L"Public words"));
+    assert(clipboardMatches(L"Private words Public words"));
+    puts("Chrome: draft stayed out of the next field, full transcript copied");
 }
 
 // Feed a known 16 kHz PCM stream to the production engine. The UI stays
@@ -484,8 +548,11 @@ int main(int argc, char **argv) {
             run(i);
     printf("%s: %d / %d exact matches\n", argv[2], sequence - failures, sequence);
     realSpeech();
-    if (browser)
+    if (browser) {
         moveAfterCorrection();
+        refusedCorrection();
+        switchUnconfirmed();
+    }
     protectedInputs();
     DestroyWindow(window);
     IUIAutomation_Release(automation);
