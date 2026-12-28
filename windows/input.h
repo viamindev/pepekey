@@ -486,7 +486,7 @@ static void confirmed(const wchar_t *text) {
     if (!part || !*part)
         return;
     size_t n = wcslen(part);
-    if (!typed || wcslen(typed) < n || wcsncmp(typed, part, n))
+    if (!typed || (n >= wcslen(typed) && wcscmp(typed, part)))
         typeDraft(singleLine(part));
     if (typed && !wcsncmp(typed, part, n))
         frozen = n;

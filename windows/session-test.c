@@ -223,6 +223,13 @@ static void run(int scenario) {
     draftText("Привет мир сегодня");
     draftText("Привет мир сегодня");
     if (scenario == 6) {
+        if (field.uia && typed) {
+            // A slightly changed commit can be shorter than the visible
+            // preview. Do not remove words following that commit.
+            report(3, "Привет,");
+            pump(60);
+            assert(contains(L"Привет мир"));
+        }
         report(3, "Привет мир");
         pump(50);
         if (!contains(L"Привет мир")) {

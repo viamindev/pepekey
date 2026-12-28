@@ -56,7 +56,7 @@ param([switch]$Source, [switch]$BuildOnly, [switch]$DesktopTest)
         Build-Portable $PSScriptRoot
         return
     }
-    $version = '1.5.4'
+    $version = '1.5.5'
     $repo = 'https://github.com/viamindev/pepekey'
     $base = "$repo/releases/download/v$version"
     function Show-Step($Number,$Text) {

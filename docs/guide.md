@@ -1,4 +1,4 @@
-# PepeKey · 1.5.4
+# PepeKey · 1.5.5
 
 ## Русский
 
@@ -14,11 +14,13 @@
 
 На Windows откройте «Клавиши → Изменить сочетание…», нажмите свои клавиши и выберите «Сохранить». Подойдут Ctrl, Alt или Win с основной клавишей либо F1–F24, кроме F12. Если Windows отклонит сочетание, останется прежнее. При проблемах с вводом проверьте язык в «Диктовке», режим в «Вводе» и пункт «Скопировать последний текст». Он доступен до начала следующей записи или выхода из приложения. В поля паролей и окна с повышенными правами автоматический ввод может быть недоступен.
 
+Если редактор пропускает отдельные слова, выберите **«Ввод → После записи»** и оставьте курсор в нужном поле. В стандартных полях Windows PepeKey вставляет текст напрямую. В веб-редакторах для вставки целой фразы используется **Ctrl+V**. При этом результат заменяет содержимое буфера. В режиме «Во время речи» поля без доступного курсора получают подтверждённые фразы с небольшой задержкой. Причину перехода к копированию можно увидеть в меню PepeKey.
+
 Чтобы сменить горячую клавишу на Mac, откройте «Изменить сочетание», нажмите нужные клавиши или выберите их мышью и нажмите «Сохранить».
 
-В меню выберите язык диктовки, режим записи, шумоподавление и способ ввода. Язык интерфейса меняется отдельно. Лимит записи — 5 минут. Если автоматический ввод прервался, проверьте поле перед вставкой. Полный текст заменяет содержимое буфера обмена, а часть фразы может остаться в поле.
+В меню выберите язык диктовки, режим записи, шумоподавление и способ ввода. Язык интерфейса меняется отдельно. Автоматической остановки через пять минут больше нет. В режиме «Переключатель» нажмите сочетание повторно, в режиме «Удержание» отпустите его. На Linux ещё раз нажмите кнопку записи или сочетание клавиш. Если автоматический ввод прервался, проверьте поле перед вставкой. Полный текст заменяет содержимое буфера обмена, а часть фразы может остаться в поле.
 
-**Тестовые сборки без подписи издателя.** Gatekeeper или SmartScreen могут предупредить о запуске. Windows-версия проверена через Wine на WAV-файлах. Для ввода во время речи в режиме удержания на Windows выберите F8 или F9. В веб-редакторах ввод может откладываться до отпускания модификаторов.
+**Тестовые сборки без подписи издателя.** Gatekeeper или SmartScreen могут предупредить о запуске. Для ввода во время речи в режиме удержания на Windows выберите F8 или F9. В веб-редакторах ввод может откладываться до отпускания модификаторов.
 
 Если вы пользовались версией 1.5.2 или более ранней, закройте её и удалите старое приложение перед установкой PepeKey, чтобы избежать конфликта горячих клавиш. На Windows и Linux версия 1.5.3 устанавливается отдельно и использует новые настройки.
 
@@ -42,11 +44,13 @@ On Mac and Windows, As you speak can follow focus between fields in the same win
 
 On Windows, open Shortcut → Change shortcut, press your keys and select Save. Use Ctrl, Alt or Win with a key, or F1–F24 except F12. If Windows rejects the combination, the previous shortcut stays active. If typing fails, check Dictation and Output, then use Copy last transcript before starting another recording or quitting. Password fields and elevated apps may block typing.
 
+If an editor misses words, select **Output → After recording** and keep the cursor in the destination field. PepeKey writes directly to native Windows controls. In web editors a complete phrase can be pasted with **Ctrl+V**, replacing the clipboard contents. In As you speak mode, editors without an accessible caret receive confirmed phrases. The tray menu shows why PepeKey fell back to copying.
+
 To change the hotkey on Mac, open Change shortcut, press the new keys or select them with the mouse, then click Save.
 
-Choose the dictation language, recording mode, voice focus and output from the menu. Interface language is independent. Recordings stop after five minutes. If typing stops, the full transcript replaces the clipboard. Check the field before pasting to avoid duplicating a partial edit.
+Choose the dictation language, recording mode, voice focus and output from the menu. Interface language is independent. There is no recording timer. Press the shortcut again in Toggle mode or release it in Hold mode. On Linux, press the record button or the shortcut again. If typing stops, the full transcript replaces the clipboard. Check the field before pasting to avoid duplicating a partial edit.
 
-**Unsigned previews.** Gatekeeper or SmartScreen may warn on launch. The Windows build was tested with WAV files under Wine. For live typing in hold mode on Windows, choose F8 or F9. In web editors, typing may be deferred until modifiers are released.
+**Unsigned previews.** Gatekeeper or SmartScreen may warn on launch. For live typing in hold mode on Windows, choose F8 or F9. In web editors, typing may be deferred until modifiers are released.
 
 Quit and remove versions up to 1.5.2 before installing PepeKey to avoid shortcut conflicts. On Windows and Linux, 1.5.3 installs separately with fresh preferences.
 
