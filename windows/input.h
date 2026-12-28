@@ -19,7 +19,17 @@ static void releaseField(Field *target) {
 static HWND foreground, pendingHost;
 static DWORD targetPid;
 static ULONGLONG acquireUntil;
-typedef enum { NO_PROBLEM, BUSY, MOVED, PROTECTED_FIELD, SELECTED, REFUSED, HELD, UNCONFIRMED } InputProblem;
+typedef enum {
+    NO_PROBLEM,
+    BUSY,
+    MOVED,
+    PROTECTED_FIELD,
+    SELECTED,
+    REFUSED,
+    HELD,
+    UNCONFIRMED,
+    CAPTURE_FAILED
+} InputProblem;
 static InputProblem problem;
 static wchar_t *typed, *draft, *olderDraft, *boundary, *lastTranscript;
 static BOOL incomplete, clipboardUsed;

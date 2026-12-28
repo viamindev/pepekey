@@ -180,16 +180,20 @@ static DWORD WINAPI captureAudio(void *unused) {
         }
     }
 }
-static void closeInput(BOOL flush) {
+static BOOL closeInput(BOOL flush) {
+    BOOL ok = TRUE;
     if (audioThread) {
         SetEvent(audioStop);
         WaitForSingleObject(audioThread, INFINITE);
+        DWORD code;
+        ok = GetExitCodeThread(audioThread, &code) && code == 0;
         CloseHandle(audioThread);
         audioThread = NULL;
     }
     if (mic) {
         // Reset returns queued buffers, including the last partial one.
-        waveInReset(mic);
+        if (waveInReset(mic) != MMSYSERR_NOERROR)
+            ok = FALSE;
         for (size_t i = 0; i < ARRAYSIZE(buffers); i++) {
             WAVEHDR *b = &buffers[(nextBuffer + i) % ARRAYSIZE(buffers)];
             if (flush && (b->dwFlags & WHDR_DONE) && b->dwBytesRecorded)
@@ -205,13 +209,18 @@ static void closeInput(BOOL flush) {
     if (audioStop)
         CloseHandle(audioStop);
     audioReady = audioStop = NULL;
+    return ok;
 }
 static void stop(BOOL cancel) {
     if (!mic)
         return;
     KillTimer(window, WATCH);
-    closeInput(!cancel);
-    if (!cancel && output == LIVE)
+    BOOL captured = closeInput(!cancel);
+    // A stop hotkey can beat the next WATCH tick after a device error.
+    // Keep what was heard, but never auto-insert a truncated final result.
+    if (!cancel && !captured)
+        stopTyping(CAPTURE_FAILED);
+    else if (!cancel && output == LIVE)
         followField();
     discard = cancel;
     processing = TRUE;
@@ -271,6 +280,8 @@ failed:
     status(UI("Проверьте доступ к микрофону", "Check microphone access"), TRUE);
 }
 static const wchar_t *clipboardStatus(void) {
+    if (problem == CAPTURE_FAILED)
+        return UI("Сбой микрофона · Записанная часть в буфере", "Microphone stopped · Partial transcript copied");
     if (output == COPY)
         return UI("Скопировано в буфер", "Copied to clipboard");
     switch (problem) {
@@ -322,6 +333,8 @@ static void result(int code, wchar_t *s) {
     }
     if (discard)
         status(UI("Запись прервана", "Recording interrupted"), TRUE);
+    else if (!*s && problem == CAPTURE_FAILED)
+        status(UI("Сбой микрофона · Проверьте устройство", "Microphone stopped · Check your device"), TRUE);
     else if (!*s)
         status(!framesReceived || peak < 64
                    ? UI("Нет сигнала. Проверьте микрофон в Windows.",
@@ -337,7 +350,7 @@ static void result(int code, wchar_t *s) {
     } else if (clipboardUsed && (GetClipboardOwner() != window || GetClipboardSequenceNumber() != pasteSequence))
         status(UI("Буфер изменился · Скопируйте текст из меню", "Clipboard changed · Copy text from menu"), TRUE);
     else if (copyText(window, s))
-        status(clipboardStatus(), output != COPY);
+        status(clipboardStatus(), output != COPY || problem == CAPTURE_FAILED);
     else
         status(UI("Не удалось скопировать", "Could not copy text"), TRUE);
     clearTarget();
@@ -540,7 +553,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         }
         if (mic && w == WATCH) {
             if (audioThread && WaitForSingleObject(audioThread, 0) == WAIT_OBJECT_0) {
-                stop(TRUE);
+                stop(FALSE);
                 return 0;
             }
             if (pendingHost)

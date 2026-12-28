@@ -103,7 +103,7 @@ static void fakeReset(void);
 #define waveInUnprepareHeader(...) ((void)0)
 #define waveInAddBuffer(h, b, size) fakeAdd(b)
 #define waveInStart(...) MMSYSERR_NOERROR
-#define waveInReset(...) fakeReset()
+#define waveInReset(...) (fakeReset(), MMSYSERR_NOERROR)
 #define waveInClose(...) ((void)0)
 #define begin_session testBegin
 #define end_session testEnd
@@ -488,16 +488,26 @@ static void captureUnderLoad(void) {
     pump(120);
     assert(!mic && !processing && !audioThread && !audioReady && !audioStop);
     assert(framesReceived == 4 * ARRAYSIZE(buffers) * ARRAYSIZE(pcm[0]) + 17 && peak == 12345);
-    tap(TRUE, TRUE, VK_SPACE);
-    pump(80);
-    assert(mic && audioThread);
-    InterlockedExchange(&failQueue, 1);
-    buffers[0].dwBytesRecorded = 2;
-    buffers[0].dwFlags = WHDR_PREPARED | WHDR_DONE;
-    assert(SetEvent(audioReady));
-    for (int i = 0; (mic || processing) && i < 80; i++)
-        pump(15);
-    assert(!mic && !processing && !audioThread && !audioReady && !audioStop && discard && !failQueue);
+    output = AFTER;
+    for (int hotkeyFirst = 0; hotkeyFirst < 2; hotkeyFirst++) {
+        finalText = hotkeyFirst ? "Partial before stop" : "Partial before error";
+        tap(TRUE, TRUE, VK_SPACE);
+        pump(80);
+        assert(mic && audioThread && hasField());
+        InterlockedExchange(&failQueue, 1);
+        buffers[0].dwBytesRecorded = 2;
+        buffers[0].dwFlags = WHDR_PREPARED | WHDR_DONE;
+        assert(SetEvent(audioReady));
+        if (hotkeyFirst) {
+            assert(WaitForSingleObject(audioThread, 5000) == WAIT_OBJECT_0);
+            SendMessageW(window, WM_HOTKEY, activeId, 0);
+        }
+        for (int i = 0; (mic || processing) && i < 80; i++)
+            pump(15);
+        assert(!mic && !processing && !audioThread && !audioReady && !audioStop && !discard && !failQueue);
+        assert(clipboardMatches(hotkeyFirst ? L"Partial before stop" : L"Partial before error"));
+        assert(wcsstr(tray.szTip, L"Microphone stopped") && contains(L"Привет, мир сегодня!"));
+    }
     puts("Capture worker: 128 buffers without UI dispatch, partial tail and device failure cleanup OK");
 }
 
