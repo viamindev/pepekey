@@ -20,11 +20,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           [void][scriptblock]::Create((Get-Content -Raw install.ps1))
           ./install.ps1 -BuildOnly -DesktopTest
+      - name: Generate six minutes of synthetic speech with a distinct ending
+        shell: powershell
+        run: ./windows/speech-test.ps1
       - name: Repeated dictation in Notepad
         shell: powershell
         run: ./windows/session-test.ps1 notepad
       - name: Repeated dictation in Chrome
-        if: always() && hashFiles('target/session-test.exe') != ''
+        if: always() && hashFiles('target/fixture.pcm') != ''
         shell: powershell
         run: ./windows/session-test.ps1 browser
       - name: Validate silent setup, blocked executable and update restart

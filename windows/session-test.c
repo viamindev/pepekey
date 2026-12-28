@@ -32,12 +32,21 @@ static BOOL queryFocus(DWORD tid, GUITHREADINFO *info) {
 #include "main.c"
 #undef GetGUIThreadInfo
 
+#undef begin_session
+#undef end_session
+extern void begin_session(bool, bool), end_session(void);
 static const char *finalText;
+static BOOL useEngine;
 void testBegin(bool english, bool filtered) {
-    (void)english;
-    (void)filtered;
+    if (useEngine)
+        begin_session(english, filtered);
 }
-void testEnd(void) { report(1, finalText); }
+void testEnd(void) {
+    if (useEngine)
+        end_session();
+    else
+        report(1, finalText);
+}
 
 static HWND app, edit;
 static DWORD pid;
@@ -144,7 +153,8 @@ static void run(int scenario) {
         pump(10);
     assert(mic && panel.window);
     if (!hasField() || sequence == 1)
-        printf("Start #%d: native=%d UIA=%d caret=%d pending=%d problem=%d\n", sequence, !!field.edit, !!field.uia, field.caret, !!pendingHost, problem);
+        printf("Start #%d: native=%d UIA=%d caret=%d pending=%d problem=%d\n", sequence, !!field.edit,
+               !!field.uia, field.caret, !!pendingHost, problem);
     if (!hold)
         keys(TRUE, TRUE, key, TRUE);
     pump(35);
@@ -180,6 +190,85 @@ static void run(int scenario) {
         failures++;
         printf("Failed %s, scenario %d, session %d\n", browser ? "browser" : "Notepad", scenario, sequence);
     }
+}
+// Feed a known 16 kHz PCM stream to the production engine. The UI stays
+// responsive and must have typed live text before we request the final result.
+static void realSpeech(void) {
+    ready = FALSE;
+    initialize("target\\portable\\PepeKey\\models", report);
+    for (int i = 0; !ready && i < 500; i++)
+        pump(20);
+    assert(ready);
+    useEngine = TRUE;
+    reset();
+    output = LIVE;
+    toggle = TRUE;
+    en = focus = TRUE;
+    assert(bindKey(presets[0]));
+    tap(TRUE, TRUE, VK_SPACE);
+    for (int i = 0; !mic && i < 50; i++)
+        pump(10);
+    assert(mic);
+    FILE *f = fopen("target/fixture.pcm", "rb");
+    assert(f);
+    WAVEHDR chunk = {.lpData = (LPSTR)pcm[0]};
+    while ((chunk.dwBytesRecorded = (DWORD)fread(chunk.lpData, 1, sizeof pcm[0], f)) > 0) {
+        consume(&chunk);
+        pump(0);
+    }
+    assert(feof(f) && framesReceived >= 360u * 16000u);
+    fclose(f);
+    for (int i = 0; i < 9000; i++) {
+        pump(20);
+        if (lastTranscript && (wcsstr(lastTranscript, L"apple") || wcsstr(lastTranscript, L"Apple"))) {
+            pump(800);
+            break;
+        }
+    }
+    printf("Live input after %lu seconds: %zu UTF-16 units\n", framesReceived / 16000u,
+           typed ? wcslen(typed) : 0);
+    assert(typed && wcslen(typed) > 1600);
+    tap(TRUE, TRUE, VK_SPACE);
+    for (int i = 0; i < 1000 && (mic || processing || !lastResult); i++)
+        pump(20);
+    assert(!mic && !processing && lastResult);
+    assert(wcsstr(lastResult, L"apple") || wcsstr(lastResult, L"Apple"));
+    wchar_t *expected = browser ? singleLine(lastResult) : _wcsdup(lastResult);
+    assert(expected);
+    if (!browser)
+        for (wchar_t *c = expected; *c; c++)
+            if (*c < 32)
+                *c = L' ';
+    size_t size = wcslen(expected) + 2;
+    BOOL matches = FALSE;
+    for (int attempt = 0; !matches && attempt < 30; attempt++) {
+        pump(30);
+        if (browser) {
+            IUIAutomationElement *e = NULL;
+            IUIAutomationValuePattern *value = NULL;
+            BSTR actual = NULL;
+            matches = SUCCEEDED(IUIAutomation_GetFocusedElement(automation, &e)) && e &&
+                      SUCCEEDED(IUIAutomationElement_GetCurrentPatternAs(
+                          e, UIA_ValuePatternId, &IID_IUIAutomationValuePattern, (void **)&value)) &&
+                      value && SUCCEEDED(IUIAutomationValuePattern_get_CurrentValue(value, &actual)) &&
+                      actual && !wcscmp(actual, expected);
+            SysFreeString(actual);
+            if (value)
+                IUIAutomationValuePattern_Release(value);
+            if (e)
+                IUIAutomationElement_Release(e);
+        } else {
+            wchar_t *actual = calloc(size, sizeof(wchar_t));
+            assert(actual);
+            SendMessageW(edit, WM_GETTEXT, size, (LPARAM)actual);
+            matches = !wcscmp(actual, expected);
+            free(actual);
+        }
+    }
+    assert(matches);
+    printf("Long speech -> %s: %zu characters, final marker, exact field match\n",
+           browser ? "Chrome" : "Notepad", wcslen(expected));
+    free(expected);
 }
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -220,6 +309,7 @@ int main(int argc, char **argv) {
         for (int j = 0; j < (browser ? 3 : 4); j++)
             run(i);
     printf("%s: %d / %d exact matches\n", argv[2], sequence - failures, sequence);
+    realSpeech();
     DestroyWindow(window);
     IUIAutomation_Release(automation);
     CoUninitialize();

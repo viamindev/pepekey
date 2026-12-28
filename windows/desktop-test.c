@@ -113,6 +113,7 @@ int main(int argc, char **argv) {
     if (argc == 2)
         return 0;
     initialize(argv[1], report);
+    BOOL longRun = getenv("PEPEKEY_LONG_TEST") != NULL;
     for (int lang = 0; lang < 2; lang++) {
         SetFocus(a);
         SetWindowTextW(a, L"");
@@ -141,7 +142,11 @@ int main(int argc, char **argv) {
         fclose(f);
         end_session();
         MSG m;
-        int drafts = 0;
+        int drafts = 0, commits = 0;
+        size_t committed = 0;
+        if (longRun)
+            assert(framesReceived > 300u * 16000u);
+        framesReceived = 0;
         for (;;) {
             assert(GetMessageW(&m, window, RESULT, RESULT) > 0);
             Reply *r = takeReply();
@@ -150,6 +155,11 @@ int main(int argc, char **argv) {
             if (code == 2) {
                 drafts++;
                 partial(r->text);
+            }
+            if (code == 3) {
+                commits++;
+                assert(wcslen(r->text) >= committed);
+                committed = wcslen(r->text);
             }
             if (code == 1) {
                 assert(GetWindowTextLengthW(a) > 0);
@@ -160,8 +170,18 @@ int main(int argc, char **argv) {
                 break;
         }
         assert(drafts && lastResult && wcsstr(lastResult, lang ? L"Hello" : L"проверка"));
-        assert(GetWindowTextW(a, buf, ARRAYSIZE(buf)) && !wcscmp(buf, lastResult));
-        printf("ASR -> Edit OK, language %d, %d drafts, %zu characters\n", lang, drafts, wcslen(buf));
+        size_t length = wcslen(lastResult);
+        wchar_t *actual = calloc(length + 1, sizeof(wchar_t));
+        assert(actual && GetWindowTextW(a, actual, (int)length + 1) == (int)length);
+        for (size_t i = 0; i < length; i++)
+            assert(actual[i] == (lastResult[i] < 32 ? L' ' : lastResult[i]));
+        if (longRun) {
+            assert(commits > 25 && committed > 2400);
+            assert(wcsstr(lastResult, lang ? L"Apple" : L"яблоко") || (lang && wcsstr(lastResult, L"apple")));
+        }
+        free(actual);
+        printf("ASR -> Edit OK, language %d, %d drafts, %d commits, %zu characters\n", lang, drafts, commits,
+               length);
     }
     DestroyWindow(foreground);
     DestroyWindow(window);
