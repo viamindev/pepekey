@@ -16,7 +16,7 @@ jobs:
           persist-credentials: false
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y libgtk-3-dev libkeybinder-3.0-dev pulseaudio pulseaudio-utils espeak xvfb dbus-x11
+          sudo apt-get install -y libgtk-3-dev libkeybinder-3.0-dev pulseaudio pulseaudio-utils espeak xvfb dbus-x11 xclip
           rustup default stable
       - run: ./build-linux.sh
       - run: cargo test --release --locked
