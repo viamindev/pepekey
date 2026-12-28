@@ -1,0 +1,108 @@
+// Run on an isolated desktop. All edit controls belong to this process.
+// No microphone input or user preferences are used.
+#include "main.c"
+#include <assert.h>
+
+static HWND control(DWORD style, int line) {
+    HWND h = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | style, 4, 4 + line * 24,
+                           380, 22, foreground, NULL, GetModuleHandleW(NULL), NULL);
+    assert(h);
+    SetFocus(h);
+    return h;
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 3 || (argc == 2 && !strcmp(argv[1], "--controls")));
+    window =
+        CreateWindowW(L"STATIC", L"Test", WS_POPUP, 0, 0, 0, 0, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    assert(window);
+    assert(!validShortcut('A') && !validShortcut(MAKELONG('A', MOD_SHIFT)) && !validShortcut(VK_F12));
+    assert(validShortcut(VK_F8) && validShortcut(MAKELONG('D', MOD_CONTROL | MOD_SHIFT)));
+    assert(bindKey(MAKELONG('D', MOD_CONTROL | MOD_SHIFT)));
+    assert(bindKey(MAKELONG('G', MOD_ALT | MOD_SHIFT)));
+    assert(UnregisterHotKey(window, activeId));
+    bound = FALSE;
+    assert(CreateDialogParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(100), window, shortcutProc, 0));
+    ShowWindow(picker, SW_SHOW);
+    MSG key = {.hwnd = GetDlgItem(picker, IDOK), .message = WM_KEYDOWN, .wParam = VK_F7};
+    assert(captureShortcut(&key) && candidate == VK_F7);
+    SendMessageW(picker, WM_COMMAND, IDCANCEL, 0);
+    assert(!picker && shortcut == MAKELONG('G', MOD_ALT | MOD_SHIFT));
+    foreground = CreateWindowW(L"STATIC", L"PepeKey test", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 30, 30, 410, 180,
+                               NULL, NULL, GetModuleHandleW(NULL), NULL);
+    SetForegroundWindow(foreground);
+    HWND a = control(0, 0);
+    assert(GetForegroundWindow() == foreground);
+    field = editable();
+    assert(field.edit == a);
+    wchar_t d1[] = L"Один два", d2[] = L"Один два три", buf[256];
+    partial(d1);
+    partial(d2);
+    assert(GetWindowTextW(a, buf, 256) && !wcscmp(buf, L"Один"));
+    HWND b = control(0, 1);
+    followField();
+    assert(field.edit == b);
+    assert(sendText(L"Hello\nмир"));
+    assert(GetWindowTextW(b, buf, 256) && !wcscmp(buf, L"Hello мир"));
+    SendMessageW(b, EM_SETSEL, 0, -1);
+    assert(!sendText(L"no"));
+    clearTarget();
+    control(ES_PASSWORD, 2);
+    assert(!editable().edit);
+    control(ES_READONLY, 3);
+    assert(!editable().edit);
+    puts("Shortcut, native input, switching, password, read-only and selection checks OK");
+
+    if (argc == 2)
+        return 0;
+    initialize(argv[1], report);
+    for (int lang = 0; lang < 2; lang++) {
+        SetFocus(a);
+        SetWindowTextW(a, L"");
+        field = editable();
+        assert(field.edit == a);
+        char name[1024];
+        snprintf(name, sizeof name, "%s/test-%s.wav", argv[2], lang ? "en" : "ru");
+        FILE *f = fopen(name, "rb");
+        assert(f);
+        char id[4];
+        uint32_t n = 0;
+        fseek(f, 12, SEEK_SET);
+        while (1) {
+            assert(fread(id, 1, 4, f) == 4 && fread(&n, 4, 1, f) == 1);
+            if (!memcmp(id, "data", 4))
+                break;
+            fseek(f, n + (n & 1), SEEK_CUR);
+        }
+        begin_session(lang, true);
+        while (n) {
+            WAVEHDR wave = {.lpData = (LPSTR)pcm[0], .dwBytesRecorded = min(n, sizeof pcm[0])};
+            assert(fread(wave.lpData, 1, wave.dwBytesRecorded, f) == wave.dwBytesRecorded);
+            consume(&wave);
+            n -= wave.dwBytesRecorded;
+        }
+        fclose(f);
+        end_session();
+        MSG m;
+        int drafts = 0;
+        for (;;) {
+            assert(GetMessageW(&m, window, RESULT, RESULT) > 0);
+            Reply *r = takeReply();
+            assert(r && r->code >= 0);
+            int code = r->code;
+            if (code == 2)
+                drafts++;
+            if (code == 1)
+                result(1, r->text);
+            free(r);
+            if (code == 1)
+                break;
+        }
+        assert(drafts && lastResult && wcsstr(lastResult, lang ? L"Hello" : L"проверка"));
+        assert(GetWindowTextW(a, buf, ARRAYSIZE(buf)) && !wcscmp(buf, lastResult));
+        printf("ASR -> Edit OK, language %d, %d drafts, %zu characters\n", lang, drafts, wcslen(buf));
+    }
+    DestroyWindow(foreground);
+    DestroyWindow(window);
+    return 0;
+}

@@ -1,0 +1,22 @@
+name: Windows x64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['windows/**', 'src/**', 'upstream/**', 'Cargo.*', 'Motion.h', 'Pepe.h', 'FieldBoundary.h', 'install.ps1', '.github/workflows/windows.yml']
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check installer syntax and run Win32 tests
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [void][scriptblock]::Create((Get-Content -Raw install.ps1))
+          ./windows/build.ps1 -DesktopTest

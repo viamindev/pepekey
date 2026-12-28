@@ -3,7 +3,17 @@
 #include <initguid.h>
 #include <uiautomation.h>
 static IUIAutomation *automation;
-static IUIAutomationElement *field;
+typedef struct {
+    HWND edit;
+    IUIAutomationElement *uia;
+} Field;
+static Field field;
+static BOOL hasField(void) { return field.edit || field.uia; }
+static void releaseField(Field *target) {
+    if (target->uia)
+        IUIAutomationElement_Release(target->uia);
+    *target = (Field){0};
+}
 static HWND foreground;
 static wchar_t *typed, *draft, *boundary, *lastTranscript;
 static BOOL incomplete;
@@ -16,9 +26,7 @@ static void resetWords(void) {
 
 enum { LIVE, AFTER, COPY };
 static void clearTarget(void) {
-    if (field)
-        IUIAutomationElement_Release(field);
-    field = NULL;
+    releaseField(&field);
     resetWords();
     free(boundary);
     boundary = NULL;
@@ -27,32 +35,91 @@ static void clearTarget(void) {
     incomplete = FALSE;
 }
 
-static IUIAutomationElement *editable(void) {
+// Standard controls have their own focus and selection API. This also works
+// if UI Automation is unavailable or the provider reports a parent element.
+static BOOL editMessage(HWND edit, UINT msg, WPARAM w, LPARAM l, DWORD_PTR *result) {
+    return SendMessageTimeoutW(edit, msg, w, l, SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT, 300,
+                               result) != 0;
+}
+static BOOL insertionPoint(HWND edit, DWORD *pos) {
+    DWORD start = MAXDWORD, end = MAXDWORD;
+    DWORD_PTR ignored = 0;
+    if (!editMessage(edit, EM_GETSEL, (WPARAM)&start, (LPARAM)&end, &ignored) || start == MAXDWORD ||
+        start != end)
+        return FALSE;
+    if (pos)
+        *pos = start;
+    return TRUE;
+}
+static BOOL standardEdit(HWND h) {
+    wchar_t kind[64];
+    return GetClassNameW(h, kind, ARRAYSIZE(kind)) &&
+           (!_wcsicmp(kind, L"Edit") || !_wcsicmp(kind, L"RichEdit") || !_wcsicmp(kind, L"RichEdit20W") ||
+            !_wcsicmp(kind, L"RichEdit50W") || !_wcsicmp(kind, L"RichEditD2DPT") ||
+            !_wcsicmp(kind, L"RichEditD2D"));
+}
+static BOOL writableValue(IUIAutomationElement *e) {
+    IUIAutomationValuePattern *value = NULL;
+    BOOL readOnly = TRUE;
+    if (SUCCEEDED(IUIAutomationElement_GetCurrentPatternAs(
+            e, UIA_ValuePatternId, &IID_IUIAutomationValuePattern, (void **)&value)) &&
+        value) {
+        HRESULT hr = IUIAutomationValuePattern_get_CurrentIsReadOnly(value, &readOnly);
+        IUIAutomationValuePattern_Release(value);
+        return SUCCEEDED(hr) && !readOnly;
+    }
+    return FALSE;
+}
+static Field editable(void) {
+    Field none = {0};
+    if (!foreground || GetForegroundWindow() != foreground)
+        return none;
+    GUITHREADINFO info = {.cbSize = sizeof info};
+    DWORD thread = GetWindowThreadProcessId(foreground, NULL);
+    if (!thread || !GetGUIThreadInfo(thread, &info) || !info.hwndFocus ||
+        GetAncestor(info.hwndFocus, GA_ROOT) != foreground)
+        return none;
+    HWND h = info.hwndFocus;
+    if (standardEdit(h)) {
+        DWORD_PTR mask = 1;
+        if (!IsWindowEnabled(h) || !IsWindowVisible(h) ||
+            (GetWindowLongPtrW(h, GWL_STYLE) & (ES_PASSWORD | ES_READONLY | ES_NUMBER)) ||
+            !editMessage(h, EM_GETPASSWORDCHAR, 0, 0, &mask) || mask || !insertionPoint(h, NULL))
+            return none;
+        return (Field){.edit = h};
+    }
     IUIAutomationElement *element = NULL;
-    if (!automation || GetForegroundWindow() != foreground ||
-        FAILED(IUIAutomation_GetFocusedElement(automation, &element)) || !element)
-        return NULL;
-    BOOL password = TRUE, focused = FALSE;
+    if (!automation || FAILED(IUIAutomation_GetFocusedElement(automation, &element)) || !element)
+        return none;
+    BOOL password = TRUE, focused = FALSE, enabled = FALSE;
     CONTROLTYPEID type = 0;
     if (SUCCEEDED(IUIAutomationElement_get_CurrentIsPassword(element, &password)) && !password &&
         SUCCEEDED(IUIAutomationElement_get_CurrentHasKeyboardFocus(element, &focused)) && focused &&
+        SUCCEEDED(IUIAutomationElement_get_CurrentIsEnabled(element, &enabled)) && enabled &&
         SUCCEEDED(IUIAutomationElement_get_CurrentControlType(element, &type)) &&
         (type == UIA_EditControlTypeId || type == UIA_DocumentControlTypeId ||
-         type == UIA_ComboBoxControlTypeId))
-        return element;
+         ((type == UIA_ComboBoxControlTypeId || type == UIA_CustomControlTypeId ||
+           type == UIA_PaneControlTypeId) &&
+          writableValue(element))))
+        return (Field){.uia = element};
     IUIAutomationElement_Release(element);
-    return NULL;
+    return none;
+}
+static BOOL compareFields(Field a, Field b, BOOL *same) {
+    if ((!a.edit && !a.uia) || (!b.edit && !b.uia))
+        return FALSE;
+    if (a.edit || b.edit) {
+        *same = a.edit == b.edit;
+        return TRUE;
+    }
+    return SUCCEEDED(IUIAutomation_CompareElements(automation, a.uia, b.uia, same));
 }
 static BOOL sameField(void) {
-    if (!field)
-        return FALSE;
-    IUIAutomationElement *current = editable();
-    if (!current)
-        return FALSE;
+    Field current = editable();
     BOOL same = FALSE;
-    HRESULT hr = IUIAutomation_CompareElements(automation, field, current, &same);
-    IUIAutomationElement_Release(current);
-    return SUCCEEDED(hr) && same && GetForegroundWindow() == foreground;
+    BOOL ok = compareFields(field, current, &same) && same;
+    releaseField(&current);
+    return ok && GetForegroundWindow() == foreground;
 }
 // A tab into an existing field can select user text. Do not overwrite
 // selections. Require a verifiable insertion point before changing controls.
@@ -61,48 +128,55 @@ static BOOL hasCaret(IUIAutomationElement *element) {
     IUIAutomationTextRangeArray *ranges = NULL;
     IUIAutomationTextRange *range = NULL;
     int count = 0, comparison = 1;
-    BOOL ok = SUCCEEDED(IUIAutomationElement_GetCurrentPatternAs(element, UIA_TextPatternId,
-                        &IID_IUIAutomationTextPattern, (void **)&pattern)) && pattern &&
-              SUCCEEDED(IUIAutomationTextPattern_GetSelection(pattern, &ranges)) && ranges &&
+    BOOL ok = SUCCEEDED(IUIAutomationElement_GetCurrentPatternAs(
+                  element, UIA_TextPatternId, &IID_IUIAutomationTextPattern, (void **)&pattern)) &&
+              pattern && SUCCEEDED(IUIAutomationTextPattern_GetSelection(pattern, &ranges)) && ranges &&
               SUCCEEDED(IUIAutomationTextRangeArray_get_Length(ranges, &count)) && count == 1 &&
               SUCCEEDED(IUIAutomationTextRangeArray_GetElement(ranges, 0, &range)) && range &&
-              SUCCEEDED(IUIAutomationTextRange_CompareEndpoints(range, TextPatternRangeEndpoint_Start,
-                        range, TextPatternRangeEndpoint_End, &comparison)) && !comparison;
-    if (range) IUIAutomationTextRange_Release(range);
-    if (ranges) IUIAutomationTextRangeArray_Release(ranges);
-    if (pattern) IUIAutomationTextPattern_Release(pattern);
+              SUCCEEDED(IUIAutomationTextRange_CompareEndpoints(range, TextPatternRangeEndpoint_Start, range,
+                                                                TextPatternRangeEndpoint_End, &comparison)) &&
+              !comparison;
+    if (range)
+        IUIAutomationTextRange_Release(range);
+    if (ranges)
+        IUIAutomationTextRangeArray_Release(ranges);
+    if (pattern)
+        IUIAutomationTextPattern_Release(pattern);
     return ok;
 }
 static const wchar_t *segment(const wchar_t *s) {
-    if (!boundary) return s;
-    size_t off = fieldOffset((const uint16_t*)boundary,wcslen(boundary),(const uint16_t*)s,wcslen(s));
+    if (!boundary)
+        return s;
+    size_t off = fieldOffset((const uint16_t *)boundary, wcslen(boundary), (const uint16_t *)s, wcslen(s));
     return off == SIZE_MAX ? NULL : s + off;
 }
 // lastTranscript includes updates deferred while a modifier is held.
 // draft only contains updates eligible for typing, so it may be stale.
 static void switchWords(void) {
     const wchar_t *expected = lastTranscript ? segment(lastTranscript) : L"";
-    if (!expected || wcscmp(typed ? typed : L"", expected)) incomplete = TRUE;
+    if (!expected || wcscmp(typed ? typed : L"", expected))
+        incomplete = TRUE;
     resetWords();
     free(boundary);
     boundary = lastTranscript ? _wcsdup(lastTranscript) : NULL;
-    if (lastTranscript && !boundary) clearTarget();
+    if (lastTranscript && !boundary)
+        clearTarget();
 }
 static void followField(void) {
-    if (!field) return;
-    IUIAutomationElement *next = editable();
+    if (!hasField())
+        return;
+    Field next = editable();
     BOOL same = FALSE;
-    if (!next || FAILED(IUIAutomation_CompareElements(automation,field,next,&same)) ||
-        (!same && !hasCaret(next))) {
-        if (next) IUIAutomationElement_Release(next);
+    if (!compareFields(field, next, &same) || (!same && !next.edit && !hasCaret(next.uia))) {
+        releaseField(&next);
         clearTarget();
         return;
     }
     if (same) {
-        IUIAutomationElement_Release(next);
+        releaseField(&next);
         return;
     }
-    IUIAutomationElement_Release(field);
+    releaseField(&field);
     field = next;
     switchWords();
 }
@@ -112,6 +186,23 @@ static BOOL modifiersHeld(void) {
            0x8000;
 }
 static BOOL sendText(const wchar_t *text) {
+    if (field.edit && *text) {
+        DWORD before, after;
+        DWORD_PTR ignored;
+        if (!sameField() || !insertionPoint(field.edit, &before))
+            return FALSE;
+        wchar_t *line = _wcsdup(text);
+        if (!line)
+            return FALSE;
+        for (wchar_t *c = line; *c; c++)
+            if (*c < 32)
+                *c = L' ';
+        BOOL ok = GetForegroundWindow() == foreground &&
+                  editMessage(field.edit, EM_REPLACESEL, TRUE, (LPARAM)line, &ignored) &&
+                  insertionPoint(field.edit, &after) && after == before + wcslen(line);
+        free(line);
+        return ok;
+    }
     while (*text) {
         if (modifiersHeld() || !sameField())
             return FALSE;
@@ -138,15 +229,20 @@ static BOOL sendText(const wchar_t *text) {
 }
 static void partial(wchar_t *text) {
     followField();
-    if (!field) return;
+    if (!hasField())
+        return;
     const wchar_t *part = segment(text);
-    if (!part) return;
+    if (!part)
+        return;
     wchar_t *copy = _wcsdup(text);
-    if (!copy) {clearTarget();return;}
+    if (!copy) {
+        clearTarget();
+        return;
+    }
     free(lastTranscript);
     lastTranscript = copy;
     wchar_t *s = text + (part - text);
-    if (modifiersHeld())
+    if (!field.edit && modifiersHeld())
         return;
     size_t cut = 0, previous = typed ? wcslen(typed) : 0;
     for (size_t i = 0; draft && s[i] && draft[i] == s[i]; i++)

@@ -16,7 +16,10 @@ static GtkStatusIcon *tray;
 static GtkApplication *app;
 static char *root,*config;
 static gboolean ru,ready,processing,recording,smoke,hotkey,pendingToggle;
-static int failure;
+extern void update_pepekey(uint32_t,void(*)(int));
+static int failure,available;
+static gboolean checking,installing,manualCheck;
+static GtkWidget *update,*quit;
 static guint animation,limit,source;
 static GPid recorder;
 static int audio_fd=-1;
@@ -32,7 +35,9 @@ static void status(const char *text){
  gtk_status_icon_set_tooltip_text(tray,text);
 }
 static void controls(void){
- gtk_widget_set_sensitive(button,ready&&!processing);
+ gtk_widget_set_sensitive(button,ready&&!processing&&!installing);
+ gtk_widget_set_sensitive(update,!checking&&!recording&&!processing);
+ gtk_widget_set_sensitive(quit,!installing);
  gtk_widget_set_sensitive(language,ready&&!processing&&!recording);
  gtk_widget_set_sensitive(noise,ready&&!processing&&!recording);
  gtk_button_set_label(GTK_BUTTON(button),recording?UI("Остановить","Stop recording"):UI("Начать диктовку","Start dictation"));
@@ -151,6 +156,7 @@ static void recorder_done(GPid pid,gint code,gpointer data){
  end_session();
 }
 static void toggle(void){
+ if(installing)return;
  if(!ready||processing)return;
  if(recording){finish();return;}
  char *args[]={"parec","--raw","--format=s16le","--rate=16000","--channels=1","--latency-msec=40",NULL};
@@ -207,7 +213,36 @@ static void report(int code,const char *text){
  g_idle_add(receive,r);
 }
 static void shortcut(const char *key,gpointer data){toggle();}
+static gboolean update_done(gpointer data){
+ int code=GPOINTER_TO_INT(data);
+ if(code==-2){g_application_quit(G_APPLICATION(app));return G_SOURCE_REMOVE;}
+ checking=installing=FALSE;
+ available=code;
+ char *title=code>0?g_strdup_printf(UI("Обновить до %d.%d.%d и перезапустить","Update to %d.%d.%d and restart"),code>>16,(code>>8)&255,code&255):
+   g_strdup(UI("Проверить обновления","Check for updates"));
+ gtk_button_set_label(GTK_BUTTON(update),title);
+ g_free(title);
+ if(manualCheck&&!recording&&!processing)
+   status(code<0?UI("Сбой обновления. Повторите позже.","Update failed. Try again later."):
+     code?UI("Доступна новая версия","Update available"):UI("Установлена последняя версия","Up to date"));
+ controls();
+ return G_SOURCE_REMOVE;
+}
+static void update_report(int code){g_idle_add(update_done,GINT_TO_POINTER(code));}
+static gboolean check_updates(gpointer manual){
+ if(!checking&&!recording&&!processing&&!smoke){
+  checking=TRUE;
+  manualCheck=manual!=NULL;
+  installing=manualCheck&&available>0;
+  gtk_button_set_label(GTK_BUTTON(update),installing?UI("Устанавливаю…","Installing…"):UI("Проверяю…","Checking…"));
+  controls();
+  update_pepekey(installing?available:0,update_report);
+ }
+ return G_SOURCE_CONTINUE;
+}
+static void update_click(GtkButton *widget,gpointer data){check_updates(widget);}
 static gboolean close_window(GtkWidget *w,GdkEvent *event,gpointer data){
+ if(installing)return TRUE;
  if(gtk_status_icon_is_embedded(tray))gtk_widget_hide(w);
  else g_application_quit(G_APPLICATION(app));
  return TRUE;
@@ -241,9 +276,11 @@ static void activate(GtkApplication *application,gpointer unused){
  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(noise),smoke||size!=2||pref[1]=='1');
  g_free(pref);
  GtkWidget *hint=gtk_label_new(UI("Результат → буфер обмена","Output → clipboard"));
- GtkWidget *quit=gtk_button_new_with_label(UI("Выйти","Quit"));
+ update=gtk_button_new_with_label(UI("Проверить обновления","Check for updates"));
+ g_signal_connect(update,"clicked",G_CALLBACK(update_click),NULL);
+ quit=gtk_button_new_with_label(UI("Выйти","Quit"));
  g_signal_connect_swapped(quit,"clicked",G_CALLBACK(g_application_quit),app);
- GtkWidget *items[]={label,button,language,noise,hint,quit};
+ GtkWidget *items[]={label,button,language,noise,hint,update,quit};
  for(size_t i=0;i<G_N_ELEMENTS(items);i++)gtk_box_pack_start(GTK_BOX(box),items[i],FALSE,FALSE,0);
  controls();
  gtk_widget_show_all(window);
@@ -260,6 +297,7 @@ static void activate(GtkApplication *application,gpointer unused){
  }
  char *models=g_build_filename(root,"models",NULL);
  initialize(models,report);
+ if(!smoke){check_updates(NULL);g_timeout_add_seconds(86400,check_updates,NULL);}
  g_free(models);
 }
 // Desktop shortcuts can call pepekey --toggle even on a Wayland session.

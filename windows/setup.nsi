@@ -3,6 +3,9 @@ RequestExecutionLevel user
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
+Var Update
+Var Portable
 !define APPKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PepeKey"
 Name "PepeKey ${VERSION}"
 OutFile "${SETUP}"
@@ -52,6 +55,29 @@ Function .onInit
   SetErrorLevel 1
   Abort
  ${EndIf}
+ ${GetParameters} $R0
+ ClearErrors
+ ${GetOptions} $R0 "/UPDATE" $R1
+ ${IfNot} ${Errors}
+  StrCpy $Update 1
+  IfFileExists "$INSTDIR\PepeKey.exe" +2 0
+  Abort
+  SetRegView 64
+  ReadRegStr $0 HKCU "${APPKEY}" "InstallLocation"
+  ${If} $0 != $INSTDIR
+   StrCpy $Portable 1
+  ${EndIf}
+  StrCpy $1 100
+  ${Do}
+   FindWindow $0 "PepeKeyTray" "PepeKey"
+   ${If} $0 == 0
+    ${ExitDo}
+   ${EndIf}
+   Sleep 100
+   IntOp $1 $1 - 1
+  ${LoopUntil} $1 == 0
+  Sleep 300
+ ${EndIf}
  !insertmacro CheckRunning
 FunctionEnd
 
@@ -72,6 +98,7 @@ Section "PepeKey"
  SetOutPath "$INSTDIR\models"
  File "${PAYLOAD}/models/*.gz"
  SetOutPath "$INSTDIR"
+ ${If} $Portable != 1
  WriteUninstaller "$INSTDIR\Uninstall.exe"
  CreateShortcut "$SMPROGRAMS\PepeKey.lnk" "$INSTDIR\PepeKey.exe"
  WriteRegStr HKCU "${APPKEY}" "DisplayName" "PepeKey"
@@ -83,6 +110,10 @@ Section "PepeKey"
  WriteRegDWORD HKCU "${APPKEY}" "NoRepair" 1
  WriteRegDWORD HKCU "${APPKEY}" "NoModify" 1
  WriteRegDWORD HKCU "${APPKEY}" "EstimatedSize" ${SIZE_KB}
+ ${EndIf}
+ ${If} $Update == 1
+  Exec '"$INSTDIR\PepeKey.exe"'
+ ${EndIf}
 SectionEnd
 
 Section "Uninstall"

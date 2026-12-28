@@ -1,3 +1,4 @@
+mod update;
 mod focus;
 use std::{
     ffi::{c_char, CStr, CString},

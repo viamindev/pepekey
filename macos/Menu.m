@@ -1,6 +1,7 @@
 #import <Cocoa/Cocoa.h>
 #import <Carbon/Carbon.h>
 #import <AVFoundation/AVFoundation.h>
+extern void update_pepekey(uint32_t,void(*)(int));
 extern void initialize(const char*,void(*)(int,const char*));
 extern void begin_session(bool,bool),samples(const float*,size_t),end_session(void);
 extern int edge(bool,bool,bool);
@@ -17,6 +18,8 @@ extern void close_microphone(void*);
  EventHotKeyRef key;
  void *mic;
  BOOL ready,busy,waiting,failed;
+ BOOL checking,installing,manualCheck;
+ int available;
  NSTimer *limit;
  pid_t target;
  NSString *noteRU,*noteEN,*test;
@@ -32,6 +35,7 @@ extern void close_microphone(void*);
  NSMutableString *simulated;
 }
 -(void)press:(BOOL)down;
+-(void)updateResult:(int)code;
 -(void)result:(int)code text:(NSString*)text;
 @end
 static Menu *app;
@@ -75,7 +79,41 @@ static void report(int code,const char *s){
  }
  dispatch_async(dispatch_get_main_queue(),^{[app result:code text:text];});
 }
+static void updateReport(int code){
+ dispatch_async(dispatch_get_main_queue(),^{[app updateResult:code];});
+}
 @implementation Menu
+-(void)checkUpdates:(BOOL)manual {
+ if(checking||installing||mic||busy||waiting||testing)return;
+ installing=manual&&available>0;
+ checking=YES;
+ manualCheck=manual;
+ if(installing){
+  if(key){UnregisterEventHotKey(key);key=NULL;}
+  [self showRU:@"Устанавливаю обновление…" en:@"Installing update…"];
+ }
+ update_pepekey(installing?available:0,updateReport);
+}
+-(void)updateResult:(int)code {
+ if(code==-2){[NSApp terminate:nil];return;}
+ if(installing){
+  [self bind:[D integerForKey:@"code"] mods:[D integerForKey:@"mods"]];
+  [self showRU:@"Готово" en:@"Ready"];
+ }
+ checking=installing=NO;
+ available=code;
+ if(!manualCheck||mic||busy||waiting)return;
+ NSAlert *alert=[NSAlert new];
+ alert.messageText=code<0?UI(@"Не удалось обновить PepeKey",@"Could not update PepeKey"):
+   code==0?UI(@"Установлена последняя версия",@"PepeKey is up to date"):
+   [NSString stringWithFormat:UI(@"Доступна версия %d.%d.%d",@"Version %d.%d.%d is available"),code>>16,(code>>8)&255,code&255];
+ if(code<0)alert.informativeText=UI(@"Проверьте интернет и права на папку приложения. Попробуйте ещё раз.",@"Check your connection and app folder permissions, then try again.");
+ [alert addButtonWithTitle:code>0?UI(@"Обновить и перезапустить",@"Update and restart"):@"OK"];
+ if(code>0)[alert addButtonWithTitle:UI(@"Позже",@"Later")];
+ [NSApp activateIgnoringOtherApps:YES];
+ if([alert runModal]==NSAlertFirstButtonReturn&&code>0)[self checkUpdates:YES];
+}
+
 -(BOOL)bind:(UInt32)c mods:(UInt32)m {
  // The symbolic shortcut list is advisory. Only a registration failure blocks saving.
  EventHotKeyRef next=NULL;
@@ -97,6 +135,10 @@ static void report(int code,const char *s){
  [self bind:[D integerForKey:@"code"] mods:[D integerForKey:@"mods"]];
  [self showRU:@"Загрузка модели…" en:@"Loading model…"];
  [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(sleep:) name:NSWorkspaceWillSleepNotification object:nil];
+ if(!testing){
+  [self checkUpdates:NO];
+  [NSTimer scheduledTimerWithTimeInterval:86400 repeats:YES block:^(NSTimer *timer){[self checkUpdates:NO];}];
+ }
  initialize([NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"models"].fileSystemRepresentation,report);
 }
 -(void)showRU:(NSString*)ru en:(NSString*)en {
@@ -129,7 +171,7 @@ static void report(int code,const char *s){
  NSMenuItem *item=[tray.menu addItemWithTitle:title action:@selector(selectRow:) keyEquivalent:@""];
  item.target=self;
  item.tag=tag;
- item.enabled=!mic&&!busy&&!waiting;
+ item.enabled=!mic&&!busy&&!waiting&&!installing;
  if(icon)item.image=[NSImage imageWithSystemSymbolName:icon accessibilityDescription:nil];
  return item;
 }
@@ -176,12 +218,17 @@ static void report(int code,const char *s){
  [self row:UI(@"Проверить звук",@"Test sound") tag:11 icon:@"speaker.wave.2"];
  [m addItem:NSMenuItem.separatorItem];
  [self choices:UI(@"Интерфейс",@"Interface") icon:@"globe" tag:15 labels:languages tags:@[@16,@17] selected:russianUI()?16:17];
- [self row:UI(@"Выйти",@"Quit") tag:10 icon:@"power"].enabled=YES;
+ NSString *update=installing?UI(@"Устанавливаю…",@"Installing…"):checking?UI(@"Проверяю обновления…",@"Checking for updates…"):
+  available>0?[NSString stringWithFormat:UI(@"Обновить до %d.%d.%d и перезапустить",@"Update to %d.%d.%d and restart"),available>>16,(available>>8)&255,available&255]:
+  UI(@"Проверить обновления…",@"Check for updates…");
+ [self row:update tag:30 icon:@"arrow.down.circle"].enabled=!checking&&!mic&&!busy&&!waiting;
+ [self row:UI(@"Выйти",@"Quit") tag:10 icon:@"power"].enabled=!installing;
  NSString *version=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
  [m addItem:[NSMenuItem sectionHeaderWithTitle:[UI(@"Версия ",@"Version ") stringByAppendingString:version]]];
 }
 -(void)selectRow:(NSMenuItem*)i{
  switch(i.tag){
+ case 30:[self checkUpdates:YES];break;
  case 16:case 17:{
  NSString *lang=i.tag==16?@"ru":@"en";
  if(testing)testLanguage=lang;else [D setObject:lang forKey:@"interfaceLanguage"];
@@ -241,7 +288,7 @@ static void report(int code,const char *s){
  [self refreshStatus];
 }
 -(void)press:(BOOL)down{
- if(test)return;
+ if(test||installing)return;
  int action=edge(down,flag(@"toggle"),mic!=NULL);
  if(action<0){[self stop];return;}
  if(action!=1||!ready||busy||waiting)return;

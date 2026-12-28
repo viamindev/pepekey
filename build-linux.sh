@@ -23,7 +23,7 @@ Package: pepekey
 Version: $version
 Architecture: amd64
 Maintainer: viamindev <viamindev@users.noreply.github.com>
-Depends: libc6 (>= 2.35), libgtk-3-0, libkeybinder-3.0-0, pulseaudio-utils
+Depends: libc6 (>= 2.35), libgtk-3-0, libkeybinder-3.0-0, pulseaudio-utils, curl, pkexec | policykit-1
 Description: Offline English and Russian dictation to the clipboard
 CONTROL
 out="PepeKey-$version-linux-x86_64"

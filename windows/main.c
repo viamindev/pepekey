@@ -17,7 +17,7 @@ extern float speech_level(void);
 #include "panel.h"
 #include "input.h"
 
-enum { TRAY = WM_APP + 1, RESULT, WATCH = 2, WAIT_RELEASE, KEY_ID = 10 };
+enum { TRAY = WM_APP + 1, RESULT, UPDATE_RESULT, WATCH = 2, WAIT_RELEASE, DAILY, KEY_ID = 10 };
 static HWND window;
 static NOTIFYICONDATAW tray;
 static UINT taskbar;
@@ -27,11 +27,15 @@ static HWAVEIN mic;
 static WAVEHDR buffers[8];
 static int16_t pcm[8][640];
 static ULONGLONG started;
-static const UINT keys[] = {VK_SPACE, VK_F8, VK_F9};
-static const wchar_t *names[] = {L"Ctrl + Alt + Space", L"F8", L"F9"};
+static wchar_t *lastResult;
+static DWORD peak, framesReceived;
 #define UI(r, e) (ru ? L##r : L##e)
 
+static void settings(BOOL save);
+static void idle(BOOL notify);
+#include "hotkey.h"
 static void settings(BOOL save) {
+    DWORD preset = 0;
     HKEY key;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\PepeKey", 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &key,
                         NULL))
@@ -39,22 +43,30 @@ static void settings(BOOL save) {
     struct {
         const wchar_t *name;
         DWORD *value, max;
-    } entries[] = {{L"RussianUI", &ru, 1},     {L"English", &en, 1},  {L"Toggle", &toggle, 1},
-                   {L"Focus", &focus, 1},      {L"Sound", &sound, 1}, {L"Output", &output, COPY},
-                   {L"Shortcut", &shortcut, 2}};
+    } entries[] = {{L"RussianUI", &ru, 1},    {L"English", &en, 1},
+                   {L"Toggle", &toggle, 1},   {L"Focus", &focus, 1},
+                   {L"Sound", &sound, 1},     {L"Output", &output, COPY},
+                   {L"Shortcut", &preset, 2}, {L"ShortcutChord", &shortcut, 0xffffffff}};
     for (size_t i = 0; i < ARRAYSIZE(entries); i++) {
         DWORD n = sizeof(DWORD), v;
+        if (save && entries[i].value == &preset)
+            continue;
         if (save)
             RegSetValueExW(key, entries[i].name, 0, REG_DWORD, (BYTE *)entries[i].value, n);
         else if (!RegGetValueW(key, NULL, entries[i].name, RRF_RT_REG_DWORD, NULL, &v, &n) &&
                  v <= entries[i].max)
             *entries[i].value = v;
     }
+    if (!save && !validShortcut(shortcut))
+        shortcut = presets[preset];
+    if (save)
+        RegDeleteValueW(key, L"Shortcut");
     RegCloseKey(key);
 }
 static void status(const wchar_t *s, BOOL notify) {
+    formatShortcut(shortcut, shortcutName, ARRAYSIZE(shortcutName));
     tray.uFlags = NIF_TIP;
-    swprintf(tray.szTip, ARRAYSIZE(tray.szTip), L"PepeKey · %ls · %ls", s, names[shortcut]);
+    swprintf(tray.szTip, ARRAYSIZE(tray.szTip), L"PepeKey · %ls · %ls", s, shortcutName);
     if (notify) {
         tray.uFlags |= NIF_INFO;
         tray.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
@@ -70,17 +82,30 @@ static void addTray(void) {
 static void idle(BOOL notify) {
     status(!bound ? UI("Сочетание занято", "Shortcut unavailable") : UI("Готово", "Ready"), notify || !bound);
 }
-static BOOL bindKey(DWORD index) {
-    if (bound && index == shortcut)
-        return TRUE;
-    if (!RegisterHotKey(window, KEY_ID + index, MOD_NOREPEAT | (index ? 0 : MOD_CONTROL | MOD_ALT),
-                        keys[index]))
-        return FALSE;
-    if (bound)
-        UnregisterHotKey(window, KEY_ID + shortcut);
-    bound = TRUE;
-    shortcut = index;
-    return TRUE;
+extern void update_pepekey(uint32_t, void (*)(int));
+static BOOL checking, installing, manualCheck;
+static int available;
+static void updateReport(int code) { PostMessageW(window, UPDATE_RESULT, (WPARAM)(INT_PTR)code, 0); }
+static void checkUpdates(BOOL manual) {
+    if (checking || mic || processing || picker)
+        return;
+    checking = TRUE;
+    manualCheck = manual;
+    installing = manual && available > 0;
+    if (installing)
+        status(UI("Устанавливаю обновление…", "Installing update…"), FALSE);
+    update_pepekey(installing ? available : 0, updateReport);
+}
+static void updateLabel(wchar_t *buf, size_t count) {
+    if (available > 0 && !checking)
+        swprintf(buf, count, UI("Обновить до %d.%d.%d и перезапустить", "Update to %d.%d.%d and restart"),
+                 available >> 16, (available >> 8) & 255, available & 255);
+    else
+        lstrcpynW(buf,
+                  installing ? UI("Устанавливаю…", "Installing…")
+                  : checking ? UI("Проверяю…", "Checking…")
+                             : UI("Проверить обновления", "Check for updates"),
+                  (int)count);
 }
 // Messages only wake the UI. Keep ownership of engine strings inside the process.
 typedef struct Reply {
@@ -127,8 +152,13 @@ static BOOL isBuffer(LPARAM l) {
 static void consume(WAVEHDR *b) {
     float chunk[640];
     size_t n = b->dwBytesRecorded / 2;
-    for (size_t i = 0; i < n; i++)
-        chunk[i] = ((int16_t *)b->lpData)[i] / 32768.f;
+    framesReceived += (DWORD)n;
+    for (size_t i = 0; i < n; i++) {
+        int sample = ((int16_t *)b->lpData)[i];
+        if ((DWORD)abs(sample) > peak)
+            peak = (DWORD)abs(sample);
+        chunk[i] = sample / 32768.f;
+    }
     if (n)
         samples(chunk, n);
 }
@@ -151,7 +181,8 @@ static void stop(BOOL cancel) {
         return;
     KillTimer(window, WATCH);
     closeInput(!cancel);
-    if (!cancel && output == LIVE) followField();
+    if (!cancel && output == LIVE)
+        followField();
     discard = cancel;
     processing = TRUE;
     end_session();
@@ -160,7 +191,7 @@ static void stop(BOOL cancel) {
     status(UI("Распознаю…", "Transcribing…"), FALSE);
 }
 static void start(void) {
-    if (!ready || processing || mic)
+    if (!ready || processing || mic || installing)
         return;
     foreground = GetForegroundWindow();
     clearTarget();
@@ -179,6 +210,9 @@ static void start(void) {
     }
     if (waveInStart(mic))
         goto failed;
+    free(lastResult);
+    lastResult = NULL;
+    peak = framesReceived = 0;
     begin_session(en, focus);
     started = GetTickCount64();
     if (!SetTimer(window, WATCH, 25, NULL)) {
@@ -188,8 +222,8 @@ static void start(void) {
     showPanel(foreground);
     if (sound)
         PlaySoundW(L"SystemAsterisk", NULL, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
-    status(field ? UI("Идёт запись", "Recording")
-                 : UI("Запись · Только копирование", "Recording · Clipboard only"),
+    status(hasField() ? UI("Идёт запись", "Recording")
+                      : UI("Запись · Только копирование", "Recording · Clipboard only"),
            FALSE);
     return;
 failed:
@@ -219,11 +253,21 @@ static void result(int code, wchar_t *s) {
     processing = FALSE;
     size_t prefix = typed ? wcslen(typed) : 0;
     const wchar_t *part = output == LIVE ? segment(s) : s;
+    if (!discard && *s) {
+        free(lastResult);
+        lastResult = _wcsdup(s);
+    }
     if (discard)
         status(UI("Запись прервана", "Recording interrupted"), TRUE);
     else if (!*s)
-        status(UI("Речь не распознана", "No speech detected"), FALSE);
-    else if (field && part && (!typed || !wcsncmp(typed, part, prefix)) && sendText(part + prefix) && !incomplete)
+        status(!framesReceived || peak < 64
+                   ? UI("Нет сигнала. Проверьте микрофон в Windows.",
+                        "No signal. Check your Windows microphone.")
+                   : UI("Речь не распознана. Проверьте язык диктовки и фокус на голосе.",
+                        "No speech detected. Check dictation language and voice focus."),
+               TRUE);
+    else if (hasField() && part && (!typed || !wcsncmp(typed, part, prefix)) && sendText(part + prefix) &&
+             !incomplete)
         idle(FALSE);
     else if (copyText(window, s))
         status(UI("Скопировано в буфер", "Copied to clipboard"), output != COPY);
@@ -247,7 +291,11 @@ static void menu(void) {
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     if (mic)
         AppendMenuW(m, MF_STRING, 1, UI("Остановить запись", "Stop recording"));
-    if (!mic && !processing) {
+    if (!mic && !processing && !installing) {
+        if (lastResult) {
+            AppendMenuW(m, MF_STRING, 2, UI("Скопировать последний текст", "Copy last transcript"));
+            AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+        }
         const wchar_t *languages[] = {L"Русский", L"English"};
         const wchar_t *modes[] = {UI("Удержание", "Hold to talk"), UI("Переключатель", "Toggle")};
         const wchar_t *outputs[] = {UI("Во время речи", "As you speak"),
@@ -256,15 +304,27 @@ static void menu(void) {
         choices(m, UI("Диктовка", "Dictation"), 10, languages, 2, en);
         choices(m, UI("Запись", "Recording"), 20, modes, 2, toggle);
         choices(m, UI("Ввод", "Output"), 30, outputs, 3, output);
-        choices(m, UI("Клавиши", "Shortcut"), 40, names, 3, shortcut);
+        HMENU keys = CreatePopupMenu();
+        AppendMenuW(keys, MF_STRING, 43, UI("Изменить сочетание…", "Change shortcut…"));
+        AppendMenuW(keys, MF_SEPARATOR, 0, NULL);
+        wchar_t label[128];
+        for (size_t j = 0; j < ARRAYSIZE(presets); j++) {
+            formatShortcut(presets[j], label, ARRAYSIZE(label));
+            AppendMenuW(keys, shortcut == presets[j] ? MF_CHECKED : 0, 40 + j, label);
+        }
+        swprintf(label, ARRAYSIZE(label), L"%ls · %ls", UI("Клавиши", "Shortcut"), shortcutName);
+        AppendMenuW(m, MF_POPUP, (UINT_PTR)keys, label);
         AppendMenuW(m, MF_SEPARATOR, 0, NULL);
         AppendMenuW(m, focus ? MF_CHECKED : 0, 50, UI("Фокус на голосе", "Voice focus"));
         AppendMenuW(m, sound ? MF_CHECKED : 0, 51, UI("Звуковые сигналы", "Sound cues"));
         choices(m, UI("Интерфейс", "Interface"), 60, languages, 2, !ru);
     }
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(m, 0, 99, UI("Выйти", "Quit"));
-    AppendMenuW(m, MF_GRAYED, 0, L"PepeKey 1.5.3");
+    wchar_t update[100];
+    updateLabel(update, ARRAYSIZE(update));
+    AppendMenuW(m, (checking || mic || processing) ? MF_GRAYED : 0, 80, update);
+    AppendMenuW(m, installing ? MF_GRAYED : 0, 99, UI("Выйти", "Quit"));
+    AppendMenuW(m, MF_GRAYED, 0, L"PepeKey 1.5.4");
     POINT p;
     GetCursorPos(&p);
     SetForegroundWindow(window);
@@ -282,6 +342,15 @@ static void menu(void) {
     if (!cmd || mic || processing)
         return;
     switch (cmd) {
+    case 80:
+        checkUpdates(TRUE);
+        return;
+    case 2:
+        if (lastResult && copyText(window, lastResult))
+            status(UI("Скопировано в буфер", "Copied to clipboard"), TRUE);
+        else
+            status(UI("Буфер занят. Попробуйте ещё раз.", "Clipboard busy. Try again."), TRUE);
+        return;
     case 10:
     case 11:
         en = cmd - 10;
@@ -295,10 +364,16 @@ static void menu(void) {
     case 32:
         output = cmd - 30;
         break;
+    case 43:
+        if (!CreateDialogParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(100), window, shortcutProc, 0))
+            status(UI("Не удалось открыть настройки", "Could not open settings"), TRUE);
+        else
+            ShowWindow(picker, SW_SHOW);
+        return;
     case 40:
     case 41:
     case 42:
-        if (!bindKey(cmd - 40)) {
+        if (!bindKey(presets[cmd - 40])) {
             status(UI("Сочетание занято", "Shortcut unavailable"), TRUE);
             return;
         }
@@ -320,7 +395,7 @@ static void menu(void) {
 }
 static LRESULT CALLBACK panelProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_TIMER) {
-        frame(mic != NULL,speech_level());
+        frame(mic != NULL, speech_level());
         return 0;
     }
     return DefWindowProcW(h, msg, w, l);
@@ -332,11 +407,29 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     }
     switch (msg) {
     case TRAY:
-        if (l == WM_RBUTTONUP || l == WM_LBUTTONUP)
-            menu();
+        if (l == WM_RBUTTONUP || l == WM_LBUTTONUP) {
+            if (picker)
+                SetForegroundWindow(picker);
+            else
+                menu();
+        }
+        return 0;
+    case UPDATE_RESULT:
+        if (!checking)
+            return 0;
+        checking = installing = FALSE;
+        available = (int)(INT_PTR)w;
+        if (available == -2)
+            DestroyWindow(h);
+        else if (manualCheck && !mic && !processing)
+            status(available < 0 ? UI("Сбой обновления. Проверьте подключение и повторите.",
+                                      "Update failed. Check your connection and retry.")
+                   : available ? UI("Доступно обновление в меню PepeKey", "Update available in PepeKey menu")
+                               : UI("Установлена последняя версия", "PepeKey is up to date"),
+                   TRUE);
         return 0;
     case WM_HOTKEY:
-        if (w == KEY_ID + shortcut) {
+        if (!picker && bound && w == (WPARAM)activeId) {
             if (mic && toggle)
                 stop(FALSE);
             else
@@ -344,6 +437,8 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         }
         return 0;
     case WM_TIMER:
+        if (w == DAILY)
+            checkUpdates(FALSE);
         if (w == WAIT_RELEASE && pendingFinal && (!modifiersHeld() || GetTickCount64() >= finalDeadline)) {
             KillTimer(window, WAIT_RELEASE);
             Reply *r = pendingFinal;
@@ -352,10 +447,8 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
             free(r);
         }
         if (mic && w == WATCH) {
-            BOOL down = (GetAsyncKeyState(keys[shortcut]) & 0x8000) != 0;
-            if (!shortcut)
-                down =
-                    down && (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_MENU) & 0x8000);
+            BOOL down = GetAsyncKeyState(LOWORD(shortcut)) < 0 &&
+                        (keyModifiers(TRUE) & HIWORD(shortcut)) == HIWORD(shortcut);
             if ((!toggle && !down) || GetTickCount64() - started >= 300000)
                 stop(FALSE);
         }
@@ -370,14 +463,15 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         return 0;
     case WM_POWERBROADCAST:
         if (w == PBT_APMSUSPEND) {
-            if (processing) discard = TRUE;
+            if (processing)
+                discard = TRUE;
             stop(TRUE);
         }
         return TRUE;
     case RESULT: {
         Reply *r = takeReply();
         // The stop shortcut can still be down when recognition finishes.
-        if (r && r->code == 1 && field && !discard && modifiersHeld() &&
+        if (r && r->code == 1 && field.uia && !discard && modifiersHeld() &&
             SetTimer(window, WAIT_RELEASE, 30, NULL)) {
             pendingFinal = r;
             finalDeadline = GetTickCount64() + 800;
@@ -390,12 +484,13 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_DESTROY:
+        free(lastResult);
         free(pendingFinal);
         closeInput(FALSE);
         hidePanel();
         clearTarget();
         if (bound)
-            UnregisterHotKey(h, KEY_ID + shortcut);
+            UnregisterHotKey(h, activeId);
         Shell_NotifyIconW(NIM_DELETE, &tray);
         PostQuitMessage(0);
         return 0;
@@ -489,10 +584,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prior, PWSTR args, int show) {
         if (!panel.window)
             return 11;
         for (int i = 0; i < 105 && panel.window; i++) {
-            frame(i < 96,0.5 + 0.38 * sin(i * 0.19));
-            if (i==32) {
-                int center=(panel.size.cy/2)*panel.size.cx+panel.size.cx/2;
-                if ((panel.pixels[center]>>24)<240 || panel.pixels[0] || !panel.motion.pose.gaze)
+            frame(i < 96, 0.5 + 0.38 * sin(i * 0.19));
+            if (i == 32) {
+                int center = (panel.size.cy / 2) * panel.size.cx + panel.size.cx / 2;
+                if ((panel.pixels[center] >> 24) < 240 || panel.pixels[0] || !panel.motion.pose.gaze)
                     return 14;
             }
             if (panel.window && GetForegroundWindow() == panel.window)
@@ -519,6 +614,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prior, PWSTR args, int show) {
     ru = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_RUSSIAN;
     en = !ru;
     toggle = focus = sound = TRUE;
+    shortcut = presets[0];
     settings(FALSE);
     taskbar = RegisterWindowMessageW(L"TaskbarCreated");
     tray.cbSize = sizeof tray;
@@ -528,10 +624,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prior, PWSTR args, int show) {
     tray.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
     addTray();
     bindKey(shortcut);
+    checkUpdates(FALSE);
+    SetTimer(window, DAILY, 86400000, NULL);
     status(UI("Загрузка модели…", "Loading model…"), FALSE);
     initialize(utf8, report);
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        if (captureShortcut(&msg))
+            continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
