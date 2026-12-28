@@ -40,11 +40,16 @@ static void pepeQuad(PepeCanvas c,double a,double b,double x,double y) {
 static void pepeClose(PepeCanvas c) {
     GdipClosePathFigure(c->path);
 }
+static void resetPath(PepeCanvas c) {
+    // GDI+ restores Alternate fill on reset. Use nonzero winding on every shape.
+    GdipResetPath(c->path);
+    GdipSetPathFillMode(c->path,FillModeWinding);
+}
 static void pepeStroke(PepeCanvas c,double width,unsigned rgb) {
     GdipSetPenWidth(c->pen,width);
     GdipSetPenColor(c->pen,0xff000000|rgb);
     GdipDrawPath(c->g,c->pen,c->path);
-    GdipResetPath(c->path);
+    resetPath(c);
 }
 static void pepeFillPath(PepeCanvas c,unsigned rgb) {
     GpSolidFill *brush=NULL;
@@ -95,10 +100,10 @@ static void pepeKey(PepeCanvas c,int w,int h,double skew,unsigned edge,unsigned 
     }
     roundedKey(c,0,0,w,h,10);
     pepeFillPath(c,edge);
-    GdipResetPath(c->path);
+    resetPath(c);
     roundedKey(c,4,3,w-8,h*.56-3,8);
     pepeFillPath(c,cap);
-    GdipResetPath(c->path);
+    resetPath(c);
     roundedKey(c,0,0,w,h,10);
     pepeInk(c,8.5);
 }

@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 test "$(uname -m)" = arm64
-export RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/build/pepekey"
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/build"$'\x1f'"--remap-path-prefix=$PWD=/build/pepekey"
 bash scripts/models.sh
 mkdir -p target/PepeKey.iconset dist
 app="$(mktemp -d "$PWD/target/package.XXXXXX")/PepeKey.app"

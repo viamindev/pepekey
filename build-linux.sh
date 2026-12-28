@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 [[ $(uname -sm) == 'Linux x86_64' ]]
-export RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/build/pepekey"
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/build"$'\x1f'"--remap-path-prefix=$PWD=/build/pepekey"
 bash scripts/models.sh
 cargo build --locked --release
 version=$(awk -F'"' '/^version/{print $2; exit}' Cargo.toml)

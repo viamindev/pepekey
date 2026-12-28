@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 triple=x86_64-pc-windows-gnu
 cc=x86_64-w64-mingw32-gcc
 command -v "$cc" >/dev/null || { echo "Add LLVM-MinGW to PATH" >&2; exit 1; }
-export RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/build/pepekey"
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/build"$'\x1f'"--remap-path-prefix=$PWD=/build/pepekey"
 bash scripts/models.sh
 cargo build --locked --release --target "$triple"
 mkdir -p dist

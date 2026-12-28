@@ -37,23 +37,52 @@ static void controls(void){
  gtk_widget_set_sensitive(noise,ready&&!processing&&!recording);
  gtk_button_set_label(GTK_BUTTON(button),recording?UI("Остановить","Stop recording"):UI("Начать диктовку","Start dictation"));
 }
-static gboolean paint(GtkWidget *widget,cairo_t *cr,gpointer data){
+static void draw_indicator(cairo_t *cr,Motion state){
  cairo_set_operator(cr,CAIRO_OPERATOR_CLEAR);
  cairo_paint(cr);
  cairo_set_operator(cr,CAIRO_OPERATOR_OVER);
  cairo_push_group(cr);
  cairo_save(cr);
- cairo_translate(cr,0,5*(1-motion.reveal));
+ cairo_translate(cr,0,5*(1-state.reveal));
  cairo_scale(cr,PEPE_WIDTH/842.,PEPE_HEIGHT/610.);
  cairo_translate(cr,0,-170);
  cairo_set_line_cap(cr,CAIRO_LINE_CAP_ROUND);
  cairo_set_line_join(cr,CAIRO_LINE_JOIN_ROUND);
- paintPepe(cr,motion.pose);
+ paintPepe(cr,state.pose);
  cairo_restore(cr);
  cairo_pop_group_to_source(cr);
- cairo_paint_with_alpha(cr,motion.reveal);
+ cairo_paint_with_alpha(cr,state.reveal);
+}
+
+static gboolean paint(GtkWidget *widget,cairo_t *cr,gpointer data){
+ draw_indicator(cr,motion);
  frames++;
  return FALSE;
+}
+// Verify actual pixels offscreen, independent of the X server's visual.
+static gboolean test_indicator(void){
+ cairo_surface_t *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,PEPE_WIDTH,PEPE_HEIGHT);
+ cairo_t *cr=cairo_create(surface);
+ Motion state={.reveal=1};
+ uint32_t checksums[2]={0};
+ gboolean ok=TRUE;
+ for(int i=0;i<2;i++){
+  draw_indicator(cr,state);
+  cairo_surface_flush(surface);
+  if(cairo_status(cr)!=CAIRO_STATUS_SUCCESS){ok=FALSE;break;}
+  unsigned char *pixels=cairo_image_surface_get_data(surface);
+  int stride=cairo_image_surface_get_stride(surface);
+  uint32_t *center=(uint32_t*)(pixels+stride*(PEPE_HEIGHT/2));
+  if((center[PEPE_WIDTH/2]>>24)<240||*(uint32_t*)pixels)ok=FALSE;
+  for(int y=0;y<PEPE_HEIGHT;y++){
+   uint32_t *row=(uint32_t*)(pixels+stride*y);
+   for(int x=0;x<PEPE_WIDTH;x++)checksums[i]=checksums[i]*31u+row[x];
+  }
+  for(int n=0;n<10;n++)advanceMotion(&state,1./30,.7,TRUE);
+ }
+ cairo_destroy(cr);
+ cairo_surface_destroy(surface);
+ return ok&&checksums[0]!=checksums[1];
 }
 static gboolean tick(gpointer data){
  gint64 now=g_get_monotonic_time();
@@ -245,6 +274,7 @@ static int command_line(GApplication *application,GApplicationCommandLine *cmd,g
 }
 int main(int argc,char **argv){
  smoke=argc==2&&!strcmp(argv[1],"--smoke-test");
+ if(smoke&&!test_indicator())return 7;
  if(smoke&&(!g_getenv("PULSE_SOURCE")||!g_str_has_suffix(g_getenv("PULSE_SOURCE"),".monitor")))return 6;
  char *exe=g_file_read_link("/proc/self/exe",NULL);
  if(!exe)return 1;

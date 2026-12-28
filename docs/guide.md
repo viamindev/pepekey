@@ -18,7 +18,7 @@
 
 **Тестовые сборки без подписи издателя.** Gatekeeper или SmartScreen могут предупредить о запуске. Windows-версия проверена через Wine на WAV-файлах. Для ввода во время речи в режиме удержания на Windows выберите F8 или F9. При зажатых модификаторах ввод откладывается.
 
-Если вы пользовались версией 1.5.2 или более ранней, завершите её перед запуском. На Windows и Linux версия 1.5.3 устанавливается отдельно и использует новые настройки.
+Если вы пользовались версией 1.5.2 или более ранней, закройте её и удалите старое приложение перед установкой PepeKey, чтобы избежать конфликта горячих клавиш. На Windows и Linux версия 1.5.3 устанавливается отдельно и использует новые настройки.
 
 На Windows установщик работает без прав администратора. Для запуска без установки распакуйте портативный ZIP целиком и запустите `PepeKey.exe` рядом с папкой `models`. На Mac достаточно перенести PepeKey.app в «Программы». Настройки хранятся в профиле пользователя на каждом компьютере. На новом Mac заново выдайте разрешения.
 
@@ -40,7 +40,7 @@ Choose the dictation language, recording mode, voice focus and output from the m
 
 **Unsigned previews.** Gatekeeper or SmartScreen may warn on launch. The Windows build was tested with WAV files under Wine. For live typing in hold mode on Windows, choose F8 or F9. Typing is deferred while modifiers are held.
 
-Quit any version from 1.5.2 or earlier before launching. On Windows and Linux, 1.5.3 installs separately with fresh preferences.
+Quit and remove versions up to 1.5.2 before installing PepeKey to avoid shortcut conflicts. On Windows and Linux, 1.5.3 installs separately with fresh preferences.
 
 Windows Setup runs without administrator access. For portable use, extract the ZIP and run `PepeKey.exe` beside the `models` folder. On Mac, move PepeKey.app to Applications. Preferences stay in the local user profile. Grant permissions again on a new Mac.
 
