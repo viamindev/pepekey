@@ -24,10 +24,12 @@ try {
 $file = [IO.File]::Create("$PWD\target\fixture.pcm")
 try {
     $pause = New-Object byte[] 48000
-    while ($file.Length -lt 360 * 32000) {
+    while ($file.Length -lt 720 * 32000) {
         $file.Write($first,0,$first.Length)
         $file.Write($pause,0,$pause.Length)
     }
+    # The final words must also survive a long pause.
+    $file.Write((New-Object byte[] 640000),0,640000)
     $file.Write($last,0,$last.Length)
     $file.Write((New-Object byte[] 128000),0,128000)
 } finally { $file.Dispose() }

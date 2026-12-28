@@ -37,7 +37,7 @@ static BOOL matchesText(IUIAutomationTextRange *range, const wchar_t *expected) 
 static BOOL selectedOwnText(IUIAutomationTextRange *wanted, const wchar_t *expected) {
     IUIAutomationElement *now = NULL;
     BOOL same = FALSE, focused = FALSE, password = TRUE, enabled = FALSE;
-    BOOL ok = !modifiersHeld() && GetForegroundWindow() == foreground &&
+    BOOL ok = GetForegroundWindow() == foreground &&
               SUCCEEDED(IUIAutomation_GetFocusedElement(automation, &now)) && now &&
               SUCCEEDED(IUIAutomation_CompareElements(automation, field.uia, now, &same)) && same &&
               SUCCEEDED(IUIAutomationElement_get_CurrentHasKeyboardFocus(now, &focused)) && focused &&
@@ -63,6 +63,10 @@ static BOOL reviseUIA(const wchar_t *next) {
     size_t prefix = 0;
     while (typed[prefix] && typed[prefix] == next[prefix])
         prefix++;
+    // A shortened final can replace the last common character plus the
+    // obsolete suffix with that character. This needs no synthetic Delete.
+    if (!next[prefix] && prefix)
+        prefix--;
     if (prefix && IS_HIGH_SURROGATE(typed[prefix - 1]))
         prefix--;
     const wchar_t *old = typed + prefix, *replacement = next + prefix;
@@ -81,11 +85,14 @@ static BOOL reviseUIA(const wchar_t *next) {
                     SUCCEEDED(IUIAutomationTextRange_Select(range));
     BOOL ok = FALSE;
     if (selected) {
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 10; i++) {
             if (i)
                 Sleep(8);
             if (selectedOwnText(range, old)) {
-                ok = unicodeBatch(replacement, count);
+                if (!modifiersHeld())
+                    ok = unicodeBatch(replacement, count);
+                else
+                    problem = BUSY;
                 break;
             }
         }

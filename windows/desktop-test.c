@@ -12,6 +12,7 @@ static HWND control(DWORD style, int line) {
 }
 
 int main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IONBF, 0);
     assert(argc == 3 || (argc == 2 && !strcmp(argv[1], "--controls")));
     window =
         CreateWindowW(L"STATIC", L"Test", WS_POPUP, 0, 0, 0, 0, NULL, NULL, GetModuleHandleW(NULL), NULL);
@@ -148,13 +149,23 @@ int main(int argc, char **argv) {
             assert(framesReceived > 300u * 16000u);
         framesReceived = 0;
         for (;;) {
-            assert(GetMessageW(&m, window, RESULT, RESULT) > 0);
+            assert(GetMessageW(&m, NULL, 0, 0) > 0);
+            if (m.hwnd != window || m.message != RESULT) {
+                TranslateMessage(&m);
+                DispatchMessageW(&m);
+                continue;
+            }
             Reply *r = takeReply();
             assert(r && r->code >= 0);
             int code = r->code;
             if (code == 2) {
                 drafts++;
                 partial(r->text);
+                if (!hasField()) {
+                    printf("Stopped typing at draft %d, field length %d, reason %d, focus %d\n",
+                           drafts, GetWindowTextLengthW(a), problem, GetForegroundWindow() == foreground);
+                    assert(hasField());
+                }
             }
             if (code == 3) {
                 commits++;
@@ -162,6 +173,8 @@ int main(int argc, char **argv) {
                 committed = wcslen(r->text);
             }
             if (code == 1) {
+                printf("Before final: field %d / %zu units, %d drafts, %d commits\n",
+                       GetWindowTextLengthW(a), wcslen(r->text), drafts, commits);
                 assert(GetWindowTextLengthW(a) > 0);
                 result(1, r->text);
             }

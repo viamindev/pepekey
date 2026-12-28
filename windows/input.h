@@ -25,8 +25,10 @@ static wchar_t *typed, *draft, *olderDraft, *boundary, *lastTranscript;
 static BOOL incomplete, clipboardUsed;
 static DWORD pasteSequence;
 static DWORD typedEnd = MAXDWORD;
+static size_t frozen;
 static void resetWords(void) {
     typedEnd = MAXDWORD;
+    frozen = 0;
     free(typed);
     typed = NULL;
     free(draft);
@@ -466,7 +468,9 @@ static void partial(wchar_t *text) {
     free(olderDraft);
     olderDraft = draft;
     draft = _wcsdup(part);
-    if (cut <= previous)
+    // Keep provisional UIA words inside the verifiable correction range.
+    // Longer phrases continue with model commits, without a session limit.
+    if (cut <= previous || (field.uia && cut > frozen + 240))
         return;
     wchar_t *next = _wcsdup(part);
     if (next)
@@ -479,8 +483,13 @@ static void confirmed(const wchar_t *text) {
     if (!followField() || !field.uia || modifiersHeld())
         return;
     const wchar_t *part = segment(text);
-    if (part && *part && (!typed || wcslen(part) > wcslen(typed)))
+    if (!part || !*part)
+        return;
+    size_t n = wcslen(part);
+    if (!typed || wcslen(typed) < n || wcsncmp(typed, part, n))
         typeDraft(singleLine(part));
+    if (typed && !wcsncmp(typed, part, n))
+        frozen = n;
 }
 static BOOL copyText(HWND owner, const wchar_t *text) {
     size_t bytes = (wcslen(text) + 1) * sizeof(wchar_t);

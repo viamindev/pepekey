@@ -600,6 +600,14 @@ impl<'m> Session<'m> {
         }
         self.quiet = if voiced { 0 } else { self.quiet + 1 };
         self.vf.push(voiced);
+        // Long, manually stopped sessions may spend hours waiting in silence.
+        // Once the last utterance is closed, no open words need these samples.
+        // Keep two seconds of pre-roll in addition to trim()'s left context.
+        if !self.spoke && self.open.is_empty() && self.quiet >= 8 * SR / FR && self.pos - self.open0 >= 10 * SR {
+            self.open0 = self.pos - 2 * SR;
+            self.ctx_len = 0;
+            self.trim();
+        }
         if voiced {
             self.full_dirty = true;
         }

@@ -188,15 +188,17 @@ static void protectedInputs(void) {
 }
 static void run(int scenario) {
     reset();
-    BOOL revised = scenario == 2, hold = scenario == 3;
+    BOOL revised = scenario == 2, hold = scenario == 3 || scenario == 9;
+    BOOL chord = scenario != 3;
     output = scenario == 1 ? AFTER : LIVE;
     toggle = !hold;
-    assert(bindKey(hold ? VK_F8 : presets[0]));
+    assert(bindKey(scenario == 9 ? MAKELONG('J', MOD_CONTROL | MOD_ALT) : hold ? VK_F8 : presets[0]));
     WORD key = LOWORD(shortcut);
-    finalText = "Привет мир сегодня!";
+    const wchar_t *expected = scenario == 8 ? L"Привет" : L"Привет мир сегодня!";
+    finalText = scenario == 8 ? "Привет" : "Привет мир сегодня!";
     if (scenario == 4)
         missFocus = 1;
-    keys(!hold, !hold, key, FALSE);
+    keys(chord, chord, key, FALSE);
     for (int i = 0; !mic && i < 50; i++)
         pump(10);
     assert(mic && panel.window);
@@ -234,20 +236,24 @@ static void run(int scenario) {
         keys(TRUE, TRUE, key, FALSE);
         pump(45); // let the final callback arrive with Ctrl+Alt still held
     }
-    keys(!hold, !hold, key, TRUE);
+    keys(chord, chord, key, TRUE);
     for (int i = 0; (mic || processing) && i < 180; i++)
         pump(15);
     assert(!missFocus);
-    assert(!mic && !processing && lastResult && !wcscmp(lastResult, L"Привет мир сегодня!"));
-    if (browser && output == AFTER) {
-        wchar_t title[256];
-        pump(100);
-        GetWindowTextW(app, title, ARRAYSIZE(title));
-        assert(wcsstr(title, L"-end-p1") && clipboardMatches(L"Привет мир сегодня!"));
-    }
-    if (!contains(L"Привет мир сегодня!")) {
+    assert(!mic && !processing && lastResult && !wcscmp(lastResult, expected));
+    if (!contains(expected)) {
         failures++;
         printf("Failed %s, scenario %d, session %d\n", browser ? "browser" : "Notepad", scenario, sequence);
+    } else if (browser && output == AFTER) {
+        // Wait for the DOM result above before inspecting its paste event count.
+        wchar_t title[256];
+        GetWindowTextW(app, title, ARRAYSIZE(title));
+        BOOL once = wcsstr(title, L"-end-p1") != NULL;
+        BOOL copied = clipboardMatches(expected);
+        if (!once || !copied) {
+            printf("Paste check: one event=%d, clipboard=%d\n", once, copied);
+            failures++;
+        }
     }
 }
 // Feed a known 16 kHz PCM stream to the production engine. The UI stays
@@ -275,16 +281,20 @@ static void realSpeech(void) {
         consume(&chunk);
         pump(0);
     }
-    assert(feof(f) && framesReceived >= 360u * 16000u);
+    assert(feof(f) && framesReceived >= 720u * 16000u);
     fclose(f);
     for (int i = 0; i < 9000; i++) {
         pump(20);
+        if (!hasField() && !pendingHost) {
+            printf("Long input interrupted at iteration %d, problem %d, focus=%d\n",i,problem,GetForegroundWindow()==app);
+            assert(hasField());
+        }
         if (lastTranscript && (wcsstr(lastTranscript, L"apple") || wcsstr(lastTranscript, L"Apple"))) {
             pump(800);
             break;
         }
     }
-    printf("Live input after %lu seconds: %zu UTF-16 units\n", framesReceived / 16000u,
+    printf("Live input after %llu seconds: %zu UTF-16 units\n", framesReceived / 16000u,
            typed ? wcslen(typed) : 0);
     assert(typed && wcslen(typed) > 1600);
     tap(TRUE, TRUE, VK_SPACE);
@@ -364,7 +374,7 @@ int main(int argc, char **argv) {
     assert(GetClassNameW(edit, kind, ARRAYSIZE(kind)));
     printf("%s focus class %ls\n", argv[2], kind);
     ready = TRUE;
-    for (int i = 0; i < 8; i++)
+    for (int i = 0; i < 10; i++)
         for (int j = 0; j < (browser ? 3 : 4); j++)
             run(i);
     printf("%s: %d / %d exact matches\n", argv[2], sequence - failures, sequence);

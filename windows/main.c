@@ -28,7 +28,8 @@ static HWAVEIN mic;
 static WAVEHDR buffers[32];
 static int16_t pcm[ARRAYSIZE(buffers)][640];
 static wchar_t *lastResult;
-static DWORD peak, framesReceived;
+static DWORD peak;
+static ULONGLONG framesReceived;
 #define UI(r, e) (ru ? L##r : L##e)
 
 static void settings(BOOL save);
@@ -212,7 +213,8 @@ static void start(void) {
         goto failed;
     free(lastResult);
     lastResult = NULL;
-    peak = framesReceived = 0;
+    peak = 0;
+    framesReceived = 0;
     begin_session(en, focus);
     if (!SetTimer(window, WATCH, 25, NULL)) {
         stop(TRUE);
@@ -294,7 +296,7 @@ static void result(int code, wchar_t *s) {
             idle(FALSE);
     } else if (clipboardUsed && (GetClipboardOwner() != window || GetClipboardSequenceNumber() != pasteSequence))
         status(UI("Буфер изменился · Скопируйте текст из меню", "Clipboard changed · Copy text from menu"), TRUE);
-    else if (clipboardUsed || copyText(window, s))
+    else if (copyText(window, s))
         status(clipboardStatus(), output != COPY);
     else
         status(UI("Не удалось скопировать", "Could not copy text"), TRUE);
@@ -349,7 +351,7 @@ static void menu(void) {
     updateLabel(update, ARRAYSIZE(update));
     AppendMenuW(m, (checking || mic || processing) ? MF_GRAYED : 0, 80, update);
     AppendMenuW(m, installing ? MF_GRAYED : 0, 99, UI("Выйти", "Quit"));
-    AppendMenuW(m, MF_GRAYED, 0, L"PepeKey 1.5.4");
+    AppendMenuW(m, MF_GRAYED, 0, L"PepeKey 1.5.5");
     POINT p;
     GetCursorPos(&p);
     SetForegroundWindow(window);

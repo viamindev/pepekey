@@ -20,7 +20,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           [void][scriptblock]::Create((Get-Content -Raw install.ps1))
           ./install.ps1 -BuildOnly -DesktopTest
-      - name: Generate six minutes of synthetic speech with a distinct ending
+      - name: Generate twelve minutes of synthetic speech with a distinct ending
         shell: powershell
         run: ./windows/speech-test.ps1
       - name: Repeated dictation in Notepad
