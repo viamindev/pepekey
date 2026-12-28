@@ -1,5 +1,6 @@
 Unicode true
 RequestExecutionLevel user
+AllowSkipFiles off
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "LogicLib.nsh"
@@ -79,6 +80,15 @@ Function .onInit
   Sleep 300
  ${EndIf}
  !insertmacro CheckRunning
+FunctionEnd
+
+Function .onInstFailed
+ SetErrorLevel 2
+ ${If} $Update == 1
+  MessageBox MB_OK|MB_ICONEXCLAMATION "$(Busy)" /SD IDOK
+  IfFileExists "$INSTDIR\PepeKey.exe" 0 +2
+  Exec '"$INSTDIR\PepeKey.exe"'
+ ${EndIf}
 FunctionEnd
 
 Function un.onInit

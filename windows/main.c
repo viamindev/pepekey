@@ -249,7 +249,6 @@ static void result(int code, wchar_t *s) {
         return;
     }
     processing = FALSE;
-    size_t prefix = typed ? wcslen(typed) : 0;
     const wchar_t *part = output == LIVE ? segment(s) : s;
     if (!discard && *s) {
         free(lastResult);
@@ -264,8 +263,7 @@ static void result(int code, wchar_t *s) {
                    : UI("Речь не распознана. Проверьте язык диктовки и фокус на голосе.",
                         "No speech detected. Check dictation language and voice focus."),
                TRUE);
-    else if (hasField() && part && (!typed || !wcsncmp(typed, part, prefix)) && sendText(part + prefix) &&
-             !incomplete)
+    else if (hasField() && part && writePart(part) && !incomplete)
         idle(FALSE);
     else if (copyText(window, s))
         status(UI("Скопировано в буфер", "Copied to clipboard"), output != COPY);

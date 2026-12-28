@@ -50,7 +50,7 @@ Cross-build from macOS with Rust, LLVM-MinGW (UCRT) and NSIS 3 (makensis) on PAT
 
 The script packages a portable ZIP and a per-user NSIS installer in dist/, each with a SHA-256 file. Setup installs into `%LOCALAPPDATA%\Programs\PepeKey` and creates a Start menu shortcut. Exit PepeKey before updating or uninstalling. Setup and Uninstall both accept `/S` for unattended testing. The uninstaller preserves settings and unrecognized files.
 
-Extract the complete portable archive or run Setup. Run `PepeKey.exe --preview` for a Pepe animation driven by synthetic audio levels or `PepeKey.exe --test C:\fixtures` for the two mono WAVs described above. Neither mode opens the microphone. Exit 0 indicates success. Check physical capture, shortcuts and UI Automation typing separately on Windows. The app stores preferences in HKCU\Software\PepeKey. Live output appends stable words without deleting previous text. A changed prefix or unsupported control sends the full result to the clipboard. Clipboard history and sync may retain that text.
+Extract the complete portable archive or run Setup. Run `PepeKey.exe --preview` for a Pepe animation driven by synthetic audio levels or `PepeKey.exe --test C:\fixtures` for the two mono WAVs described above. Neither mode opens the microphone. Exit 0 indicates success. Check physical capture, shortcuts and UI Automation typing separately on Windows. The app stores preferences in HKCU\Software\PepeKey. Native Edit and RichEdit fields can revise the dictated fragment only when the text and caret still match. Other controls use append-only input. If the target cannot be verified or the prefix changes in an append-only field, the complete transcript goes to the clipboard. Clipboard history and sync may retain that text.
 
 To test transcript splitting, including updates deferred by held modifiers, build the standalone test and run it on Windows or with Wine.
 
@@ -111,7 +111,7 @@ curl -fsSL https://raw.githubusercontent.com/viamindev/pepekey/main/install.sh |
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/viamindev/pepekey/main/install.ps1))) -Source
 ```
 
-The Windows source command installs to `%LOCALAPPDATA%\Programs\PepeKey-Source`. Build from a checkout with `./windows/build.ps1`. Add `-DesktopTest` on an isolated desktop to test the shortcut dialog, persisted preferences, focus changes and native controls. The optional Windows test executable takes a models directory and a WAV fixture directory for offline recognition into an Edit control.
+The Windows source command installs to `%LOCALAPPDATA%\Programs\PepeKey-Source`. Build from a checkout with `./install.ps1 -BuildOnly`. Add `-DesktopTest` on an isolated desktop to test the shortcut dialog, persisted preferences, focus changes and native controls. The optional Windows test executable takes a models directory and a WAV fixture directory for offline recognition into an Edit control.
 
 ### Signed updates
 

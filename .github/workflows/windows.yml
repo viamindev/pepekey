@@ -19,4 +19,33 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           [void][scriptblock]::Create((Get-Content -Raw install.ps1))
-          ./windows/build.ps1 -DesktopTest
+          ./install.ps1 -BuildOnly -DesktopTest
+      - name: Validate silent setup, blocked executable and update restart
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $nsis)) { choco install nsis -y --no-progress }
+          $version = ((Get-Content Cargo.toml | Select-String '^version=') -split '"')[1]
+          $payload = "$PWD\target\portable\PepeKey"
+          $setup = "$PWD\target\setup.exe"
+          & $nsis /V2 "/DVERSION=$version" "/DPAYLOAD=$payload" "/DSETUP=$setup" /DSIZE_KB=40000 windows/setup.nsi
+          if ($LASTEXITCODE) { throw 'NSIS build failed' }
+          function Run-Setup([string]$Options) {
+            $p = Start-Process $setup -ArgumentList $Options -PassThru
+            if (!$p.WaitForExit(60000)) { throw 'Setup timeout' }
+            return $p.ExitCode
+          }
+          $installed = "$env:LOCALAPPDATA\Programs\PepeKey\PepeKey.exe"
+          if ((Run-Setup '/S') -ne 0) { throw 'Initial installation failed' }
+          if ((Get-FileHash $installed).Hash -ne (Get-FileHash "$payload\PepeKey.exe").Hash) { throw 'Installed file mismatch' }
+          $lock = [IO.File]::OpenRead($installed)
+          try {
+            if ((Run-Setup '/S') -eq 0) { throw 'Setup skipped locked executable' }
+          } finally { $lock.Dispose() }
+          if ((Run-Setup '/S /UPDATE') -ne 0) { throw 'Update failed' }
+          Start-Sleep -Seconds 3
+          $app = Get-Process PepeKey -ErrorAction Stop
+          if ($app.Path -ne $installed) { throw 'Incorrect launch path' }
+          $app | Stop-Process -Force
+          Write-Host 'Setup, blocked executable and update restart OK'

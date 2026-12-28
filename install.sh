@@ -38,6 +38,11 @@ if [[ $suffix = arm64.zip ]]; then
   pgrep -x PepeKey >/dev/null && fail 'Quit PepeKey from its menu, then run this command again.'
 else
   PATH="$PATH:/usr/sbin:/sbin"
+  if ((!source_build)); then
+    libc=$(getconf GNU_LIBC_VERSION 2>/dev/null || true)
+    [[ $libc =~ ^glibc[[:space:]]+([0-9]+)\.([0-9]+) ]] && (( BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 34) )) ||
+      fail 'The packaged build requires glibc 2.34+. Use --source to build locally.'
+  fi
   parent="$HOME/.local/opt"; name=pepekey
   [[ ! -x /opt/pepekey/pepekey ]] || fail 'PepeKey is already installed via DEB. Use its built-in updater.'
   pgrep -u "$(id -u)" -x pepekey >/dev/null && fail 'Quit PepeKey first.'

@@ -70,6 +70,25 @@ int main(int argc, char **argv) {
     SendMessageW(b, EM_SETSEL, 0, -1);
     assert(!sendText(L"no"));
     clearTarget();
+    SetFocus(a);
+    SetWindowTextW(a, L"Start | End");
+    SendMessageW(a, EM_SETSEL, 6, 6);
+    field = editable();
+    wchar_t p1[] = L"Это травинки, спасибо.", p2[] = L"Это травинки, спасибо. провер";
+    partial(p1);
+    partial(p2);
+    assert(writePart(L"Это проверка."));
+    assert(GetWindowTextW(a, buf, 256) && !wcscmp(buf, L"Start Это проверка.| End"));
+    clearTarget();
+    SetWindowTextW(a, L"");
+    field = editable();
+    wchar_t a1[] = L"wrong word", a2[] = L"wrong words";
+    partial(a1);
+    partial(a2);
+    SetWindowTextW(a, L"other");
+    SendMessageW(a, EM_SETSEL, 5, 5);
+    assert(!writePart(L"fixed") && GetWindowTextW(a, buf, 256) && !wcscmp(buf, L"other"));
+    clearTarget();
     control(ES_PASSWORD, 2);
     assert(!editable().edit);
     control(ES_READONLY, 3);
@@ -113,10 +132,14 @@ int main(int argc, char **argv) {
             Reply *r = takeReply();
             assert(r && r->code >= 0);
             int code = r->code;
-            if (code == 2)
+            if (code == 2) {
                 drafts++;
-            if (code == 1)
+                partial(r->text);
+            }
+            if (code == 1) {
+                assert(GetWindowTextLengthW(a) > 0);
                 result(1, r->text);
+            }
             free(r);
             if (code == 1)
                 break;

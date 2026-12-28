@@ -1,4 +1,5 @@
-// Only append stable words. Never synthesize Return, backspaces or a blind paste.
+// Only revise a native edit when the caret and our previous text still match.
+// Other providers are append-only. Never synthesize Return, backspaces or a blind paste.
 #include "../FieldBoundary.h"
 #include <initguid.h>
 #include <uiautomation.h>
@@ -17,7 +18,12 @@ static void releaseField(Field *target) {
 static HWND foreground;
 static wchar_t *typed, *draft, *boundary, *lastTranscript;
 static BOOL incomplete;
+static DWORD typedEnd = MAXDWORD;
+static wchar_t *olderDraft;
 static void resetWords(void) {
+    typedEnd = MAXDWORD;
+    free(olderDraft);
+    olderDraft = NULL;
     free(typed);
     typed = NULL;
     free(draft);
@@ -189,7 +195,7 @@ static BOOL sendText(const wchar_t *text) {
     if (field.edit && *text) {
         DWORD before, after;
         DWORD_PTR ignored;
-        if (!sameField() || !insertionPoint(field.edit, &before))
+        if (!sameField() || !insertionPoint(field.edit, &before) || (typed && before != typedEnd))
             return FALSE;
         wchar_t *line = _wcsdup(text);
         if (!line)
@@ -200,6 +206,8 @@ static BOOL sendText(const wchar_t *text) {
         BOOL ok = GetForegroundWindow() == foreground &&
                   editMessage(field.edit, EM_REPLACESEL, TRUE, (LPARAM)line, &ignored) &&
                   insertionPoint(field.edit, &after) && after == before + wcslen(line);
+        if (ok)
+            typedEnd = after;
         free(line);
         return ok;
     }
@@ -227,6 +235,52 @@ static BOOL sendText(const wchar_t *text) {
     }
     return TRUE;
 }
+static BOOL rangeMatches(HWND h, DWORD first, DWORD last) {
+    DWORD a = MAXDWORD, b = MAXDWORD;
+    DWORD_PTR ignored = 0;
+    return editMessage(h, EM_GETSEL, (WPARAM)&a, (LPARAM)&b, &ignored) && a == first && b == last;
+}
+static BOOL writePart(const wchar_t *text) {
+    size_t n = typed ? wcslen(typed) : 0;
+    if (!n || !wcsncmp(typed, text, n))
+        return sendText(text + n);
+    HWND h = field.edit;
+    if (!h || typedEnd == MAXDWORD || typedEnd < n || !sameField() || !rangeMatches(h, typedEnd, typedEnd))
+        return FALSE;
+    DWORD_PTR length = 0, copied = 0, ignored = 0;
+    if (!editMessage(h, WM_GETTEXTLENGTH, 0, 0, &length) || length < typedEnd || length > 1024 * 1024)
+        return FALSE;
+    wchar_t *buffer = calloc(length + 1, sizeof(wchar_t));
+    if (!buffer)
+        return FALSE;
+    DWORD first = typedEnd - (DWORD)n;
+    BOOL matches = editMessage(h, WM_GETTEXT, length + 1, (LPARAM)buffer, &copied) && copied >= typedEnd;
+    for (size_t i = 0; matches && i < n; i++)
+        matches = buffer[first + i] == (typed[i] < 32 ? L' ' : typed[i]);
+    free(buffer);
+    if (!matches)
+        return FALSE;
+    wchar_t *replacement = _wcsdup(text);
+    if (!replacement)
+        return FALSE;
+    for (wchar_t *c = replacement; *c; c++)
+        if (*c < 32)
+            *c = L' ';
+    GUITHREADINFO info = {.cbSize = sizeof info};
+    DWORD after;
+    BOOL ok = sameField() && rangeMatches(h, typedEnd, typedEnd) &&
+              editMessage(h, EM_SETSEL, first, typedEnd, &ignored) && rangeMatches(h, first, typedEnd) &&
+              GetForegroundWindow() == foreground &&
+              GetGUIThreadInfo(GetWindowThreadProcessId(foreground, NULL), &info) && info.hwndFocus == h &&
+              editMessage(h, EM_REPLACESEL, TRUE, (LPARAM)replacement, &ignored) &&
+              insertionPoint(h, &after) && after == first + wcslen(replacement);
+    if (ok)
+        typedEnd = after;
+    else if (rangeMatches(h, first, typedEnd))
+        editMessage(h, EM_SETSEL, typedEnd, typedEnd, &ignored);
+    free(replacement);
+    return ok;
+}
 static void partial(wchar_t *text) {
     followField();
     if (!hasField())
@@ -245,16 +299,21 @@ static void partial(wchar_t *text) {
     if (!field.edit && modifiersHeld())
         return;
     size_t cut = 0, previous = typed ? wcslen(typed) : 0;
-    for (size_t i = 0; draft && s[i] && draft[i] == s[i]; i++)
+    for (size_t i = 0; draft && s[i] && draft[i] == s[i]; i++) {
+        // With no safe revision API wait for a third matching draft.
+        if (!field.edit && (!olderDraft || olderDraft[i] != s[i]))
+            break;
         if (s[i] == L' ')
             cut = i;
-    free(draft);
+    }
+    free(olderDraft);
+    olderDraft = draft;
     draft = _wcsdup(s);
-    if (cut <= previous || (typed && wcsncmp(typed, s, previous)))
+    if (cut <= previous || (!field.edit && typed && wcsncmp(typed, s, previous)))
         return;
     s[cut] = 0;
     wchar_t *next = _wcsdup(s);
-    if (!next || !sendText(s + previous)) {
+    if (!next || !writePart(s)) {
         free(next);
         clearTarget();
         return;
