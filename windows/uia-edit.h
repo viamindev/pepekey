@@ -57,6 +57,30 @@ static BOOL selectedOwnText(IUIAutomationTextRange *wanted, const wchar_t *expec
     return ok && GetForegroundWindow() == foreground;
 }
 
+static BOOL waitForSelection(IUIAutomationTextRange *range, const wchar_t *old, DWORD timeout) {
+    ULONGLONG until = GetTickCount64() + timeout;
+    for (;;) {
+        if (selectedOwnText(range, old))
+            return TRUE;
+        if (GetForegroundWindow() != foreground || GetTickCount64() >= until)
+            return FALSE;
+        Sleep(8);
+    }
+}
+
+// SendInput queues events. Do not let the next preview mistake the selection
+// we just made for a new selection by the user. Never dispatch a second time.
+static BOOL waitForCaret(void) {
+    ULONGLONG until = GetTickCount64() + 300;
+    for (;;) {
+        if (sameField())
+            return TRUE;
+        if ((problem != SELECTED && problem != BUSY) || GetTickCount64() >= until)
+            return FALSE;
+        Sleep(8);
+    }
+}
+
 static BOOL reviseUIA(const wchar_t *next) {
     if (!field.caret || modifiersHeld() || !sameField())
         return FALSE;
@@ -75,34 +99,47 @@ static BOOL reviseUIA(const wchar_t *next) {
     // send the entire replacement as a single keyboard operation.
     if (!n || n > 256 || !count || count > 512)
         return FALSE;
-    BOOL empty;
-    IUIAutomationTextRange *caret = selection(field.uia, &empty), *range = NULL;
-    int moved = 0;
-    BOOL selected = caret && empty && SUCCEEDED(IUIAutomationTextRange_Clone(caret, &range)) && range &&
-                    SUCCEEDED(IUIAutomationTextRange_MoveEndpointByUnit(
-                        range, TextPatternRangeEndpoint_Start, TextUnit_Character, -(int)n, &moved)) &&
-                    moved == -(int)n && matchesText(range, old) && sameField() &&
-                    SUCCEEDED(IUIAutomationTextRange_Select(range));
-    BOOL ok = FALSE;
-    if (selected) {
-        for (int i = 0; i < 10; i++) {
-            if (i)
-                Sleep(8);
-            if (selectedOwnText(range, old)) {
-                if (!modifiersHeld())
-                    ok = unicodeBatch(replacement, count);
-                else
-                    problem = BUSY;
-                break;
-            }
+    // A provider can still be publishing the previous keyboard batch. Re-read
+    // a fresh range before selection. No text has been dispatched at this point.
+    for (int i = 0; i < 4; i++) {
+        if (i) {
+            Sleep(8);
+            if (!sameField())
+                return FALSE;
         }
-        // Never disturb a new selection made by the user.
-        if (!ok && selectedOwnText(range, old))
-            IUIAutomationTextRange_Select(caret);
+        BOOL empty;
+        IUIAutomationTextRange *caret = selection(field.uia, &empty), *range = NULL;
+        int moved = 0;
+        BOOL matches = caret && empty && SUCCEEDED(IUIAutomationTextRange_Clone(caret, &range)) && range &&
+                       SUCCEEDED(IUIAutomationTextRange_MoveEndpointByUnit(
+                           range, TextPatternRangeEndpoint_Start, TextUnit_Character, -(int)n, &moved)) &&
+                       moved == -(int)n && matchesText(range, old);
+        BOOL ok = FALSE;
+        if (matches && sameField() && !modifiersHeld() && SUCCEEDED(IUIAutomationTextRange_Select(range))) {
+            BOOL selected = waitForSelection(range, old, 220);
+            if (selected && !modifiersHeld()) {
+                if (unicodeBatch(replacement, count))
+                    ok = waitForCaret();
+                else if (selectedOwnText(range, old))
+                    IUIAutomationTextRange_Select(caret);
+                if (!ok)
+                    problem = REFUSED;
+            } else {
+                // Select may complete late. Undo only our exact verified span,
+                // and never send a delayed replacement after the deadline.
+                if (waitForSelection(range, old, 280) && SUCCEEDED(IUIAutomationTextRange_Select(caret)))
+                    waitForCaret();
+                problem = BUSY;
+            }
+        } else if (problem == NO_PROBLEM) {
+            problem = BUSY;
+        }
+        if (range)
+            IUIAutomationTextRange_Release(range);
+        if (caret)
+            IUIAutomationTextRange_Release(caret);
+        if (matches)
+            return ok;
     }
-    if (range)
-        IUIAutomationTextRange_Release(range);
-    if (caret)
-        IUIAutomationTextRange_Release(caret);
-    return ok;
+    return FALSE;
 }

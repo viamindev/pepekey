@@ -222,6 +222,12 @@ static void captureTarget(void) {
     foreground = GetForegroundWindow();
     GetWindowThreadProcessId(foreground, &targetPid);
     HWND h = focusWindow();
+    // Both queues can be temporarily unavailable while the hotkey fires.
+    // Retry only during capture, never attach to an arbitrary later window.
+    for (int i = 0; !h && problem == BUSY && i < 2 && GetForegroundWindow() == foreground; i++) {
+        Sleep(8);
+        h = focusWindow();
+    }
     field = inspectField(h);
     if (!hasField() && h && problem == BUSY) {
         pendingHost = h;

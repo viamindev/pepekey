@@ -59,7 +59,10 @@ irm https://raw.githubusercontent.com/viamindev/pepekey/main/install.ps1 | iex
 - **Подстраивается под задачу.** На Mac и Windows удерживайте свою комбинацию для быстрого ответа или включите запись одним нажатием для длинной заметки. Таймера на пять минут больше нет.
 - **Три способа ввода на Mac и Windows.** Следите за текстом во время речи, вставляйте готовую фразу после остановки или просто копируйте её. В поддерживаемых полях одного окна можно продолжить диктовку после перехода к следующему полю.
 - **Помогает в шумной комнате.** «Фокус на голосе» ослабляет фоновый гул и шорохи. Язык диктовки и язык меню на Mac и Windows выбираются отдельно.
-- **Открытый код и обновления из приложения.** Можно собрать PepeKey самостоятельно или обновить готовую сборку из меню. Перед установкой приложение проверяет подпись списка обновлений и контрольную сумму пакета.
+- **Установка на выбор.** В Windows можно запустить портативную версию из ZIP или установить PepeKey без прав администратора. Для всех трёх платформ есть команда сборки из исходников.
+- **Открытый код и обновления из приложения.** Перед установкой обновления PepeKey проверяет подпись списка версий и контрольную сумму пакета. Исходный код можно изучать и изменять по лицензии GPL.
+
+**Как мы проверяем длинную диктовку.** В [тесте для Windows](.github/workflows/windows.yml) движок получает больше 12 минут синтезированной речи с паузами. После 20 секунд тишины звучит отдельная контрольная фраза. Тест сверяет весь текст в Блокноте и Chrome с результатом распознавания, включая последние слова.
 
 **Если редактор пропускает слова**, выберите «Ввод → После записи». В Windows для вставки целой фразы в веб-редактор PepeKey может использовать Ctrl+V. При этом результат заменит буфер обмена. Если фокус изменился, проверьте поле перед ручной вставкой. На Windows последнюю расшифровку можно повторно скопировать из трея до начала новой записи.
 
@@ -77,7 +80,10 @@ For everyday English and Russian dictation, PepeKey keeps speech processing on y
 - **Short replies and long notes.** On Mac and Windows, hold a custom shortcut for a quick reply or tap to toggle recording for a longer draft. There is no five-minute timer.
 - **Three output modes on Mac and Windows.** See words as you speak, insert a complete phrase when you stop or copy the text. In supported editors, dictation can follow the cursor between fields in the same window.
 - **Less background noise.** Voice focus reduces steady hum and rustling. On Mac and Windows you can choose the dictation and interface languages separately.
-- **Open source with in-app updates.** Build from source or update the packaged app from its menu. PepeKey verifies the signed update list and the package checksum before installation.
+- **Flexible installation.** On Windows, run the portable ZIP or install without administrator rights. A single build command is available for each of the three platforms.
+- **Open source with in-app updates.** PepeKey verifies the signed update list and the package checksum before installing an update. You can inspect and modify the code under the GPL.
+
+**How we test long dictation.** The [Windows test](.github/workflows/windows.yml) feeds the engine over 12 minutes of synthesized speech and pauses. A distinct final phrase follows 20 seconds of silence. The test compares the full text in Notepad and Chrome with the transcript, down to the last words.
 
 **If an editor misses words**, choose Output → After recording. Windows may use Ctrl+V for a whole phrase in a web editor, replacing the clipboard contents. If focus changed, check the field before pasting manually. On Windows, Copy last transcript stays available in the tray until the next recording.
 

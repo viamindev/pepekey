@@ -9,6 +9,56 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <assert.h>
+#include <initguid.h>
+#include <uiautomation.h>
+
+// Inject only failures and stale UIA observations. Every successful read,
+// selection and keyboard write still goes through the real Chrome provider.
+static int failedReads, staleCaret;
+static DWORD delayedSelection;
+static ULONGLONG hideSelectionUntil;
+static BOOL delayCaret;
+static HRESULT readRange(IUIAutomationTextRange *range, int limit, BSTR *text) {
+    if (failedReads || GetTickCount64() < hideSelectionUntil) {
+        if (failedReads)
+            failedReads--;
+        *text = NULL;
+        return E_FAIL;
+    }
+    return IUIAutomationTextRange_GetText(range, limit, text);
+}
+static HRESULT selectRange(IUIAutomationTextRange *range) {
+    HRESULT hr = IUIAutomationTextRange_Select(range);
+    if (SUCCEEDED(hr) && delayedSelection) {
+        hideSelectionUntil = GetTickCount64() + delayedSelection;
+        delayedSelection = 0;
+    }
+    return hr;
+}
+static HRESULT compareEnds(IUIAutomationTextRange *a, enum TextPatternRangeEndpoint start,
+                           IUIAutomationTextRange *b, enum TextPatternRangeEndpoint end, int *value) {
+    HRESULT hr = IUIAutomationTextRange_CompareEndpoints(a, start, b, end, value);
+    if (SUCCEEDED(hr) && staleCaret && !*value) {
+        *value = -1;
+        staleCaret--;
+    }
+    return hr;
+}
+static UINT sendKeys(UINT n, INPUT *keys, int size) {
+    UINT sent = SendInput(n, keys, size);
+    if (sent && delayCaret && (keys[0].ki.dwFlags & KEYEVENTF_UNICODE)) {
+        delayCaret = FALSE;
+        staleCaret = 2;
+    }
+    return sent;
+}
+#undef IUIAutomationTextRange_GetText
+#undef IUIAutomationTextRange_Select
+#undef IUIAutomationTextRange_CompareEndpoints
+#define IUIAutomationTextRange_GetText readRange
+#define IUIAutomationTextRange_Select selectRange
+#define IUIAutomationTextRange_CompareEndpoints compareEnds
+#define SendInput sendKeys
 
 static int missFocus;
 static BOOL queryFocus(DWORD tid, GUITHREADINFO *info) {
@@ -31,6 +81,7 @@ static BOOL queryFocus(DWORD tid, GUITHREADINFO *info) {
 #define end_session testEnd
 #include "main.c"
 #undef GetGUIThreadInfo
+#undef SendInput
 
 #undef begin_session
 #undef end_session
@@ -194,10 +245,13 @@ static void run(int scenario) {
     toggle = !hold;
     assert(bindKey(scenario == 9 ? MAKELONG('J', MOD_CONTROL | MOD_ALT) : hold ? VK_F8 : presets[0]));
     WORD key = LOWORD(shortcut);
-    const wchar_t *expected = scenario == 8 ? L"Привет" : L"Привет мир сегодня!";
-    finalText = scenario == 8 ? "Привет" : "Привет мир сегодня!";
+    BOOL punctuation = scenario == 6 || scenario == 10;
+    const wchar_t *expected = scenario == 8 ? L"Привет"
+                              : punctuation ? L"Привет, мир сегодня!"
+                                            : L"Привет мир сегодня!";
+    finalText = scenario == 8 ? "Привет" : punctuation ? "Привет, мир сегодня!" : "Привет мир сегодня!";
     if (scenario == 4)
-        missFocus = 1;
+        missFocus = 4;
     keys(chord, chord, key, FALSE);
     for (int i = 0; !mic && i < 50; i++)
         pump(10);
@@ -222,17 +276,30 @@ static void run(int scenario) {
     draftText("Привет мир сегодня");
     draftText("Привет мир сегодня");
     draftText("Привет мир сегодня");
-    if (scenario == 6) {
-        if (field.uia && typed) {
+    if (punctuation) {
+        if (browser) {
+            assert(field.uia && field.caret && typed);
             // A slightly changed commit can be shorter than the visible
             // preview. Do not remove words following that commit.
             report(3, "Привет,");
             pump(60);
             assert(contains(L"Привет мир"));
+            if (scenario == 10) {
+                // Late selection must be collapsed without rewriting the text.
+                delayedSelection = 325;
+                report(3, "Привет, мир");
+                pump(50);
+                assert(!delayedSelection && sameField() && contains(L"Привет мир"));
+            }
+            failedReads = 2;
+            delayedSelection = 105;
+            delayCaret = TRUE;
         }
-        report(3, "Привет мир");
+        report(3, "Привет, мир");
+        report(2, "Привет, мир сегодня");
         pump(50);
-        if (!contains(L"Привет мир")) {
+        assert(!failedReads && !delayedSelection && !delayCaret && !staleCaret);
+        if (!contains(browser ? L"Привет, мир" : L"Привет мир")) {
             printf("Live input missing before the stop shortcut\n");
             failures++;
         }
@@ -293,7 +360,8 @@ static void realSpeech(void) {
     for (int i = 0; i < 9000; i++) {
         pump(20);
         if (!hasField() && !pendingHost) {
-            printf("Long input interrupted at iteration %d, problem %d, focus=%d\n",i,problem,GetForegroundWindow()==app);
+            printf("Long input interrupted at iteration %d, problem %d, focus=%d\n", i, problem,
+                   GetForegroundWindow() == app);
             assert(hasField());
         }
         if (lastTranscript && (wcsstr(lastTranscript, L"apple") || wcsstr(lastTranscript, L"Apple"))) {
@@ -381,7 +449,7 @@ int main(int argc, char **argv) {
     assert(GetClassNameW(edit, kind, ARRAYSIZE(kind)));
     printf("%s focus class %ls\n", argv[2], kind);
     ready = TRUE;
-    for (int i = 0; i < 10; i++)
+    for (int i = 0; i < 11; i++)
         for (int j = 0; j < (browser ? 3 : 4); j++)
             run(i);
     printf("%s: %d / %d exact matches\n", argv[2], sequence - failures, sequence);
