@@ -290,7 +290,7 @@ fn clean_setup() {
                 let _ = fs::remove_dir(&dir);
                 return;
             }
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32)) => {
                 std::thread::sleep(std::time::Duration::from_millis(200))
             }
             _ => return,
