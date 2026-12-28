@@ -45,6 +45,11 @@ The script packages a portable ZIP and a per-user NSIS installer in dist/, each 
 
 Extract the complete portable archive or run Setup. Run `VoxKey.exe --preview` for a synthetic ribbon animation or `VoxKey.exe --test C:\fixtures` for the two mono WAVs described above. Neither mode opens the microphone. Exit 0 indicates success. Check physical capture, shortcuts and UI Automation typing separately on Windows. The app stores preferences in HKCU\Software\VoxKey. Live output appends stable words without deleting previous text. A changed prefix or unsupported control sends the full result to the clipboard. Clipboard history and sync may retain that text.
 
+To test transcript splitting, including updates deferred by held modifiers, build the standalone test and run it on Windows or with Wine.
+
+    x86_64-w64-mingw32-gcc -std=c11 -O2 -static windows/field-test.c -loleaut32 -lole32 -o target/field-test.exe
+    wine target/field-test.exe
+
 ## Benchmark
 
 Measured with the release library on Apple M2 using the two synthetic 16 kHz WAVs above (RU 3.879 s, EN 3.793 s) mixed by noise-test.py at 6 dB SNR. Run after ./build.sh and noise-test.py.

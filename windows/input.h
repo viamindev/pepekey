@@ -73,6 +73,21 @@ static BOOL hasCaret(IUIAutomationElement *element) {
     if (pattern) IUIAutomationTextPattern_Release(pattern);
     return ok;
 }
+static const wchar_t *segment(const wchar_t *s) {
+    if (!boundary) return s;
+    size_t off = fieldOffset((const uint16_t*)boundary,wcslen(boundary),(const uint16_t*)s,wcslen(s));
+    return off == SIZE_MAX ? NULL : s + off;
+}
+// lastTranscript includes updates deferred while a modifier is held.
+// draft only contains updates eligible for typing, so it may be stale.
+static void switchWords(void) {
+    const wchar_t *expected = lastTranscript ? segment(lastTranscript) : L"";
+    if (!expected || wcscmp(typed ? typed : L"", expected)) incomplete = TRUE;
+    resetWords();
+    free(boundary);
+    boundary = lastTranscript ? _wcsdup(lastTranscript) : NULL;
+    if (lastTranscript && !boundary) clearTarget();
+}
 static void followField(void) {
     if (!field) return;
     IUIAutomationElement *next = editable();
@@ -87,19 +102,9 @@ static void followField(void) {
         IUIAutomationElement_Release(next);
         return;
     }
-    // Preserve unconfirmed words in the final clipboard copy.
-    if (draft && (!typed || wcscmp(typed,draft))) incomplete = TRUE;
     IUIAutomationElement_Release(field);
     field = next;
-    resetWords();
-    free(boundary);
-    boundary = lastTranscript ? _wcsdup(lastTranscript) : NULL;
-    if (lastTranscript && !boundary) clearTarget();
-}
-static const wchar_t *segment(const wchar_t *s) {
-    if (!boundary) return s;
-    size_t off = fieldOffset((const uint16_t*)boundary,wcslen(boundary),(const uint16_t*)s,wcslen(s));
-    return off == SIZE_MAX ? NULL : s + off;
+    switchWords();
 }
 static BOOL modifiersHeld(void) {
     return (GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU) | GetAsyncKeyState(VK_SHIFT) |
