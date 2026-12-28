@@ -1,0 +1,15 @@
+[package]
+name="voxkey"
+version="1.4.0"
+license="GPL-3.0-or-later"
+edition="2021"
+[lib]
+crate-type=["staticlib","rlib"]
+[dependencies]
+tinyasr={path="upstream"}
+flate2="1"
+nnnoiseless={version="=0.5.2",default-features=false}
+[profile.release]
+panic="abort"
+lto="thin"
+codegen-units=1
