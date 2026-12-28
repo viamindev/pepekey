@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=VoxKey
+Comment=Offline Russian and English dictation
+Comment[ru]=Локальная диктовка на русском и английском
+Exec=/opt/voxkey/voxkey
+Icon=voxkey
+Categories=AudioVideo;Audio;Utility;
+Terminal=false

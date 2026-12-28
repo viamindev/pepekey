@@ -1,0 +1,246 @@
+#include <gtk/gtk.h>
+#include <gdk/gdkx.h>
+#include <keybinder.h>
+#include <glib-unix.h>
+#include <stdbool.h>
+#include <signal.h>
+#include <unistd.h>
+#include <errno.h>
+#include "../Motion.h"
+
+extern void initialize(const char *,void(*)(int,const char *));
+extern void begin_session(bool,bool),samples(const float *,size_t),end_session(void);
+extern float speech_level(void);
+static GtkWidget *window,*button,*label,*language,*noise,*ribbon;
+static GtkStatusIcon *tray;
+static GtkApplication *app;
+static char *root,*config;
+static gboolean ru,ready,processing,recording,smoke,hotkey;
+static int failure;
+static guint animation,limit,source;
+static GPid recorder;
+static int audio_fd=-1;
+static Motion motion;
+static gint64 last;
+static guint frames;
+#define UI(r,e) (ru?r:e)
+static void toggle(void);
+static void finish(void);
+
+static void status(const char *text){
+ gtk_label_set_text(GTK_LABEL(label),text);
+ gtk_status_icon_set_tooltip_text(tray,text);
+}
+static void controls(void){
+ gtk_widget_set_sensitive(button,ready&&!processing);
+ gtk_widget_set_sensitive(language,ready&&!processing&&!recording);
+ gtk_widget_set_sensitive(noise,ready&&!processing&&!recording);
+ gtk_button_set_label(GTK_BUTTON(button),recording?UI("Остановить","Stop recording"):UI("Начать диктовку","Start dictation"));
+}
+static gboolean paint(GtkWidget *widget,cairo_t *cr,gpointer data){
+ int scale=gtk_widget_get_scale_factor(widget);
+ int w=168*scale,h=48*scale;
+ cairo_surface_t *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,w,h);
+ drawRibbon((uint32_t*)cairo_image_surface_get_data(surface),w,h,motion.phase,motion.level,motion.reveal);
+ cairo_surface_mark_dirty(surface);
+ cairo_scale(cr,1./scale,1./scale);
+ cairo_set_operator(cr,CAIRO_OPERATOR_SOURCE);
+ cairo_set_source_surface(cr,surface,0,0);
+ cairo_paint(cr);
+ cairo_surface_destroy(surface);
+ frames++;
+ return FALSE;
+}
+static gboolean tick(gpointer data){
+ gint64 now=g_get_monotonic_time();
+ advanceMotion(&motion,(now-last)/1e6,recording?speech_level():0,recording);
+ last=now;
+ if(!recording&&!motion.reveal){gtk_widget_hide(ribbon);animation=0;return G_SOURCE_REMOVE;}
+ gtk_widget_queue_draw(ribbon);
+ return G_SOURCE_CONTINUE;
+}
+static void show_ribbon(void){
+ if(animation)g_source_remove(animation);
+ gboolean animate=TRUE;
+ g_object_get(gtk_settings_get_default(),"gtk-enable-animations",&animate,NULL);
+ motion=newMotion(!animate);
+ last=g_get_monotonic_time();
+ GdkDisplay *display=gdk_display_get_default();
+ GdkMonitor *monitor=gdk_display_get_primary_monitor(display);
+ if(!monitor)monitor=gdk_display_get_monitor(display,0);
+ GdkRectangle r;
+ gdk_monitor_get_workarea(monitor,&r);
+ gtk_window_move(GTK_WINDOW(ribbon),r.x+(r.width-168)/2,r.y+r.height-76);
+ gtk_widget_show(ribbon);
+ GdkWindow *gw=gtk_widget_get_window(ribbon);
+ if(gw)gdk_window_set_pass_through(gw,TRUE);
+ animation=g_timeout_add(animate?33:100,tick,NULL);
+}
+
+static void packet(const unsigned char *p,size_t n){
+ float buf[640];
+ for(size_t i=0;i<n/2;i++)buf[i]=(int16_t)(p[i*2]|p[i*2+1]<<8)/32768.f;
+ if(n>=2)samples(buf,n/2);
+}
+static unsigned char chunk[1280];
+static size_t used;
+static gboolean read_audio(gint fd,GIOCondition cond,gpointer data){
+ ssize_t n=read(fd,chunk+used,sizeof chunk-used);
+ if(n<0&&(errno==EAGAIN||errno==EINTR))return G_SOURCE_CONTINUE;
+ if(n<=0){source=0;return G_SOURCE_REMOVE;}
+ used+=n;
+ if(used==sizeof chunk){packet(chunk,used);used=0;}
+ return G_SOURCE_CONTINUE;
+}
+static gboolean timeout(gpointer data){
+ limit=0;
+ if(recording)finish();
+ return G_SOURCE_REMOVE;
+}
+static void finish(void){
+ if(!recording)return;
+ recording=FALSE;processing=TRUE;
+ if(limit){g_source_remove(limit);limit=0;}
+ if(recorder)kill(recorder,SIGTERM);
+ controls();status(UI("Распознаю…","Transcribing…"));
+}
+static gboolean audioError;
+static void recorder_done(GPid pid,gint code,gpointer data){
+ audioError=recording;
+ recorder=0;
+ if(recording)finish();
+ if(source)g_source_remove(source);
+ source=0;
+ while(read_audio(audio_fd,0,NULL)){}
+ close(audio_fd);audio_fd=-1;
+ if(used)packet(chunk,used);
+ g_spawn_close_pid(pid);
+ end_session();
+}
+static void toggle(void){
+ if(!ready||processing)return;
+ if(recording){finish();return;}
+ char *args[]={"parec","--raw","--format=s16le","--rate=16000","--channels=1","--latency-msec=40",NULL};
+ if(!g_spawn_async_with_pipes(NULL,args,NULL,G_SPAWN_SEARCH_PATH|G_SPAWN_DO_NOT_REAP_CHILD,
+                             NULL,NULL,&recorder,NULL,&audio_fd,NULL,NULL)){
+  status(UI("Установите pulseaudio-utils","Install pulseaudio-utils"));
+  if(smoke){failure=4;g_application_quit(G_APPLICATION(app));}
+  return;
+ }
+ gboolean english=gtk_combo_box_get_active(GTK_COMBO_BOX(language))==1;
+ gboolean filter=gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(noise));
+ if(!smoke){
+  char options[]={'0'+english,'0'+filter,0};
+  g_file_set_contents(config,options,-1,NULL);
+ }
+ used=0;recording=TRUE;audioError=FALSE;
+ begin_session(english,filter);
+ source=g_unix_fd_add(audio_fd,G_IO_IN|G_IO_HUP|G_IO_ERR,read_audio,NULL);
+ g_child_watch_add(recorder,recorder_done,NULL);
+ show_ribbon();controls();status(UI("Слушаю…","Listening…"));
+ limit=g_timeout_add(smoke?6500:300000,timeout,NULL);
+ if(smoke){g_print("LISTENING\n");fflush(stdout);}
+}
+typedef struct {int code;char *text;} Result;
+static gboolean receive(gpointer data){
+ Result *msg=data;
+ if(msg->code<0){
+  ready=FALSE;failure=2;status(UI("Ошибка модели","Model error"));
+  if(recording)finish();
+  if(smoke)g_application_quit(G_APPLICATION(app));
+ }else if(!msg->code){
+  ready=TRUE;status(hotkey?"Ctrl + Alt + Space":UI("Готово","Ready"));
+  if(smoke)toggle();
+ }else{
+  processing=FALSE;
+  if(smoke){
+   g_print("Final: %s (%u frames)\n",msg->text,frames);
+   if(!frames||audioError||!*msg->text)failure=5;
+   g_application_quit(G_APPLICATION(app));
+  }else if(audioError)status(UI("Проверьте микрофон","Check microphone access"));
+  else if(*msg->text){
+   GtkClipboard *clip=gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+   gtk_clipboard_set_text(clip,msg->text,-1);
+   status(UI("Скопировано в буфер","Copied to clipboard"));
+  }else status(UI("Речь не распознана","No speech detected"));
+ }
+ controls();g_free(msg->text);g_free(msg);
+ return G_SOURCE_REMOVE;
+}
+static void report(int code,const char *text){
+ if(code==2)return;
+ Result *r=g_new(Result,1);
+ r->code=code;r->text=g_strdup(text);
+ g_idle_add(receive,r);
+}
+static void shortcut(const char *key,gpointer data){toggle();}
+static gboolean close_window(GtkWidget *w,GdkEvent *event,gpointer data){
+ if(gtk_status_icon_is_embedded(tray))gtk_widget_hide(w);
+ else g_application_quit(G_APPLICATION(app));
+ return TRUE;
+}
+static void activate(GtkApplication *application,gpointer unused){
+ if(window){gtk_window_present(GTK_WINDOW(window));return;}
+ window=gtk_application_window_new(application);
+ gtk_window_set_title(GTK_WINDOW(window),"VoxKey");
+ gtk_window_set_resizable(GTK_WINDOW(window),FALSE);
+ gtk_container_set_border_width(GTK_CONTAINER(window),18);
+ char *icon=g_build_filename(root,"voxkey.png",NULL);
+ gtk_window_set_icon_from_file(GTK_WINDOW(window),icon,NULL);
+ tray=gtk_status_icon_new_from_file(icon);
+ g_free(icon);
+ g_signal_connect_swapped(tray,"activate",G_CALLBACK(gtk_window_present),window);
+ g_signal_connect(window,"delete-event",G_CALLBACK(close_window),NULL);
+ GtkWidget *box=gtk_box_new(GTK_ORIENTATION_VERTICAL,10);
+ gtk_container_add(GTK_CONTAINER(window),box);
+ gtk_widget_set_size_request(box,245,-1);
+ label=gtk_label_new(UI("Загрузка модели…","Loading model…"));
+ button=gtk_button_new();
+ gtk_style_context_add_class(gtk_widget_get_style_context(button),GTK_STYLE_CLASS_SUGGESTED_ACTION);
+ g_signal_connect_swapped(button,"clicked",G_CALLBACK(toggle),NULL);
+ language=gtk_combo_box_text_new();
+ gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(language),"Русский");
+ gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(language),"English");
+ noise=gtk_check_button_new_with_label(UI("Фокус на голосе","Voice focus"));
+ char *pref=NULL;gsize size=0;
+ g_file_get_contents(config,&pref,&size,NULL);
+ gtk_combo_box_set_active(GTK_COMBO_BOX(language),smoke?1:size==2?pref[0]=='1':!ru);
+ gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(noise),smoke||size!=2||pref[1]=='1');
+ g_free(pref);
+ GtkWidget *hint=gtk_label_new(UI("Результат → буфер обмена","Output → clipboard"));
+ GtkWidget *quit=gtk_button_new_with_label(UI("Выйти","Quit"));
+ g_signal_connect_swapped(quit,"clicked",G_CALLBACK(g_application_quit),app);
+ GtkWidget *items[]={label,button,language,noise,hint,quit};
+ for(size_t i=0;i<G_N_ELEMENTS(items);i++)gtk_box_pack_start(GTK_BOX(box),items[i],FALSE,FALSE,0);
+ controls();
+ gtk_widget_show_all(window);
+ ribbon=gtk_window_new(GTK_WINDOW_POPUP);
+ gtk_window_set_accept_focus(GTK_WINDOW(ribbon),FALSE);
+ gtk_window_set_keep_above(GTK_WINDOW(ribbon),TRUE);
+ gtk_widget_set_size_request(ribbon,168,48);
+ gtk_widget_set_app_paintable(ribbon,TRUE);
+ GdkVisual *visual=gdk_screen_get_rgba_visual(gtk_widget_get_screen(ribbon));
+ if(visual)gtk_widget_set_visual(ribbon,visual);
+ g_signal_connect(ribbon,"draw",G_CALLBACK(paint),NULL);
+ if(GDK_IS_X11_DISPLAY(gdk_display_get_default())){
+  keybinder_init();hotkey=keybinder_bind("<Control><Alt>space",shortcut,NULL);
+ }
+ char *models=g_build_filename(root,"models",NULL);
+ initialize(models,report);
+ g_free(models);
+}
+int main(int argc,char **argv){
+ smoke=argc==2&&!strcmp(argv[1],"--smoke-test");
+ if(smoke&&(!g_getenv("PULSE_SOURCE")||!g_str_has_suffix(g_getenv("PULSE_SOURCE"),".monitor")))return 6;
+ char *exe=g_file_read_link("/proc/self/exe",NULL);
+ if(!exe)return 1;
+ root=g_path_get_dirname(exe);g_free(exe);
+ config=g_build_filename(g_get_user_config_dir(),"voxkey.conf",NULL);
+ ru=g_str_has_prefix(g_get_language_names()[0],"ru");
+ app=gtk_application_new("dev.viamind.VoxKey",smoke?G_APPLICATION_NON_UNIQUE:0);
+ g_signal_connect(app,"activate",G_CALLBACK(activate),NULL);
+ int rc=g_application_run(G_APPLICATION(app),smoke?1:argc,argv);
+ if(recorder)kill(recorder,SIGTERM);
+ g_object_unref(app);
+ return failure?failure:rc;
+}
