@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>PepeQA</title>
+<input autofocus>
+<textarea></textarea>
+<div role="textbox" contenteditable="true"></div>
+<script>
+  const fields = document.querySelectorAll('input, textarea, div');
+  let session = 0;
+  let active;
+  function refresh() {
+    const text = (active.value ?? active.textContent).replaceAll('\u00a0', ' ');
+    document.title = 'PepeQA-' + session + '-' + text + '-end';
+  }
+  function next() {
+    active = fields[session++ % fields.length];
+    if (active.isContentEditable) active.textContent = '';
+    else active.value = '';
+    active.focus();
+    refresh();
+  }
+  document.addEventListener('keydown', e => {
+    if (e.key === 'F2') {
+      e.preventDefault();
+      next();
+    }
+  });
+  document.addEventListener('input', refresh);
+  window.addEventListener('load', next);
+</script>

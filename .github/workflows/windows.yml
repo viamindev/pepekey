@@ -20,6 +20,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
           [void][scriptblock]::Create((Get-Content -Raw install.ps1))
           ./install.ps1 -BuildOnly -DesktopTest
+      - name: Repeated dictation in Notepad
+        shell: powershell
+        run: ./windows/session-test.ps1 notepad
+      - name: Repeated dictation in Chrome
+        if: always() && hashFiles('target/session-test.exe') != ''
+        shell: powershell
+        run: ./windows/session-test.ps1 browser
       - name: Validate silent setup, blocked executable and update restart
         shell: powershell
         run: |

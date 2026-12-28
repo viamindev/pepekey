@@ -45,6 +45,7 @@ param([switch]$Source, [switch]$BuildOnly, [switch]$DesktopTest)
             if ($DesktopTest) {
                 Invoke-Tool $cc (@('-O2','-std=c11','-static','windows/desktop-test.c','-o','target/desktop-test.exe') + $libs)
                 Invoke-Tool .\target\desktop-test.exe @('--controls')
+                Invoke-Tool $cc (@('-O2','-std=c11','-static','windows/session-test.c','-o','target/session-test.exe') + $libs)
             }
         } finally {
             $env:Path = $previousPath
