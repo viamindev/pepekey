@@ -92,7 +92,7 @@ static void report(int code,const char *s){
  on=tone(YES);off=tone(NO);
  EventTypeSpec events[]={{kEventClassKeyboard,kEventHotKeyPressed},{kEventClassKeyboard,kEventHotKeyReleased}};
  if(!testing&&InstallApplicationEventHandler(handle,2,events,NULL,NULL)==noErr)
- [self bind:[D integerForKey:@"code"] mods:[D integerForKey:@"mods"] restoring:[D persistentDomainForName:NSBundle.mainBundle.bundleIdentifier][@"mods"]!=nil];
+ [self bind:[D integerForKey:@"code"] mods:[D integerForKey:@"mods"] restoring:YES];
  [self showRU:@"Загрузка модели…" en:@"Loading model…"];
  [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(sleep:) name:NSWorkspaceWillSleepNotification object:nil];
  initialize([NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"models"].fileSystemRepresentation,report);
