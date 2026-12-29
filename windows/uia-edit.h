@@ -117,7 +117,7 @@ static BOOL reviseUIA(const wchar_t *next) {
     size_t n = wcslen(old), count = wcslen(replacement);
     // Never use blind Delete/Backspace. Bound the text we will select and
     // send the entire replacement as a single keyboard operation.
-    if (!n || n > 256 || !count || count > 512)
+    if (!n || n > 512 || !count || count > 512)
         return FALSE;
     // A provider can still be publishing the previous keyboard batch. Re-read
     // a fresh range before selection. No text has been dispatched at this point.

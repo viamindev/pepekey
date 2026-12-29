@@ -577,6 +577,37 @@ static void conversation(void) {
     puts("Conversation: five visible checkpoints including one word, revised name and shortened phrase");
 }
 
+// A name near the start of one uninterrupted phrase can change late.
+// Exercise a correction larger than 256 units without a long audio fixture.
+static void reviseFirstWord(void) {
+    useEngine = FALSE;
+    output = LIVE;
+    toggle = TRUE;
+    assert(bindKey(presets[0]));
+    reset();
+    tap(TRUE, TRUE, VK_SPACE);
+    pump(100);
+    assert(mic && field.caret);
+    char phrase[340] = "Anna";
+    for (int i = 0; i < 10; i++)
+        strcat(phrase, " will join the meeting tomorrow");
+    wchar_t expected[340];
+    assert(MultiByteToWideChar(CP_UTF8, 0, phrase, -1, expected, ARRAYSIZE(expected)));
+    draftText(phrase);
+    assert(contains(expected) && mic);
+    memcpy(phrase, "Emma", 4);
+    wmemcpy(expected, L"Emma", 4);
+    draftText(phrase);
+    assert(contains(expected) && mic && hasField());
+    finalText = phrase;
+    tap(TRUE, TRUE, VK_SPACE);
+    for (int i = 0; (mic || processing) && i < 180; i++)
+        pump(15);
+    assert(!mic && !processing && contains(expected));
+    finalText = NULL;
+    puts("Chrome: 304-character name correction before stop OK");
+}
+
 // Feed a known 16 kHz PCM stream to the production engine. The UI stays
 // responsive and must have typed live text before we request the final result.
 static void realSpeech(void) {
@@ -717,6 +748,7 @@ int main(int argc, char **argv) {
         moveAfterCorrection();
         refusedCorrection();
         switchUnconfirmed();
+        reviseFirstWord();
         interruptedAppend(FALSE);
         interruptedAppend(TRUE);
     }

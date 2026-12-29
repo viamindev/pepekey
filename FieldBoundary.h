@@ -22,7 +22,16 @@ static size_t fieldOffset(const uint16_t *old, size_t n, const uint16_t *text, s
     size_t i = 0, j = 0;
     for (;;) {
         while (i < n && fieldSeparator(old[i])) i++;
-        while (j < len && fieldSeparator(text[j])) j++;
+        // An opening quote after the boundary belongs to the new field.
+        // Consume closing quotes attached to the preceding word as usual.
+        int gap = 0;
+        while (j < len && fieldSeparator(text[j])) {
+            uint16_t c = text[j];
+            if (i == n && gap && (c == '"' || c == 0xab || c == 0x201c || c == 0x201e))
+                break;
+            if (c <= ' ' || c == 0xa0 || c == 0x2013 || c == 0x2014) gap = 1;
+            j++;
+        }
         if (i == n) return j;
         while (i < n && !fieldSeparator(old[i])) {
             if (j == len || fieldFold(old[i]) != fieldFold(text[j])) return SIZE_MAX;
