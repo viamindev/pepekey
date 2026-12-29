@@ -28,6 +28,7 @@ try {
     $file.Write((New-Object byte[] 12800),0,12800)
     $file.Write($middle,0,$middle.Length)
     $file.Write((New-Object byte[] 64000),0,64000)
+    Set-Content -Path "$PWD\target\last-phrase.txt" -Value $file.Position -Encoding ASCII
     $file.Write($last,0,$last.Length)
     $file.Write((New-Object byte[] 48000),0,48000)
 } finally { $file.Dispose() }

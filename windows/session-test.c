@@ -633,8 +633,13 @@ static void realSpeech(void) {
     FILE *f = fopen("target/fixture.pcm", "rb");
     assert(f);
     ULONGLONG bytes = 0, startTime = GetTickCount64();
-    size_t index = 0, visible = 0, progress = 0;
-    BOOL early = FALSE, resumed = FALSE;
+    FILE *marker = fopen("target/last-phrase.txt", "r");
+    unsigned int lastPhrase;
+    assert(marker && fscanf(marker, "%u", &lastPhrase) == 1 && lastPhrase > 64000);
+    fclose(marker);
+    size_t index = 0, progress = 0, resumed = 0;
+    wchar_t *visible = NULL;
+    BOOL early = FALSE;
     for (;;) {
         WAVEHDR *b = &buffers[index];
         b->dwBytesRecorded = (DWORD)fread(b->lpData, 1, b->dwBufferLength, f);
@@ -647,20 +652,25 @@ static void realSpeech(void) {
         deliverBuffers(index, 1);
         index = (index + 1) % ARRAYSIZE(buffers);
         assert(mic && (hasField() || pendingHost));
-        if (typed && wcslen(typed) > visible) {
+        if (typed && (!visible || wcscmp(typed, visible))) {
             assert(readEditor(typed, FALSE));
-            visible = wcslen(typed);
+            free(visible);
+            visible = _wcsdup(typed);
+            assert(visible);
             progress++;
-            printf("Live input at %llu ms: %zu visible characters\n", bytes / 32, visible);
+            printf("Live input at %llu ms: %zu visible characters\n", bytes / 32, wcslen(visible));
             if (bytes < 32000 * 6)
                 early = TRUE;
-            if (wcsstr(typed, L"apple") || wcsstr(typed, L"Apple"))
-                resumed = TRUE;
+            // The final word may be corrected at stop. Measure visible
+            // changes after the actual pause, then verify the final word.
+            if (bytes > lastPhrase)
+                resumed++;
         }
     }
     assert(feof(f) && framesReceived * 2 == bytes);
     fclose(f);
-    assert(early && resumed && progress >= 4);
+    free(visible);
+    assert(early && resumed >= 2 && progress >= 4);
     tap(TRUE, TRUE, VK_SPACE);
     for (int i = 0; i < 1000 && (mic || processing || !lastResult); i++)
         pump(20);

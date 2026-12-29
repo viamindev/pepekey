@@ -71,6 +71,7 @@ int main(int argc,char **argv){@autoreleasepool{
   CHECK([[sample segment:@"еще раз — новая"] isEqual:@"новая"]);
   CHECK([[sample segment:@"«Еще раз» — «цитата»"] isEqual:@"«цитата»"]);
   CHECK([[sample segment:@"\"Еще раз\" \"new\""] isEqual:@"\"new\""]);
+  CHECK([[sample segment:@"Еще раз. «\"Новая\" глава»"] isEqual:@"«\"Новая\" глава»"]);
   sample.boundary=@"Первая фраза.";
   CHECK([[sample segment:@"первая фраза, новая"] isEqual:@"новая"]);
   CHECK([sample segment:@"первая фразами"]==nil);
