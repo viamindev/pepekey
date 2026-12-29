@@ -214,7 +214,7 @@ static void updateReport(int code){
    status=UI(@"Нет доступа к микрофону",@"Microphone access denied");
   else if(access==AVAuthorizationStatusNotDetermined)
    status=UI(@"Разрешите микрофон",@"Allow microphone access");
-  else if(!copied&&[self missingTypingAccess])
+  else if(!copied&&([noteEN isEqual:@"Ready"]||[noteEN isEqual:@"Press the shortcut again"])&&[self missingTypingAccess])
    status=UI(@"Разрешите ввод текста",@"Allow typing");
 
  }
@@ -223,7 +223,7 @@ static void updateReport(int code){
 -(void)refreshStatus {
  AVAuthorizationStatus access=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
  BOOL blocked=access!=AVAuthorizationStatusAuthorized||[self missingTypingAccess];
- TrayPose pose=mic?TrayListen:failed||!key||blocked?TrayAlert:busy||!ready?TrayThink:TrayRest;
+ TrayPose pose=mic?TrayListen:failed||!key?TrayAlert:busy||!ready?TrayThink:blocked?TrayAlert:TrayRest;
  NSString *status=[self statusText];
  NSString *label=[@"PepeKey · " stringByAppendingString:status];
  tray.button.image=copied&&!mic?[NSImage imageWithSystemSymbolName:@"doc.on.clipboard" accessibilityDescription:label]:menuFrog(pose,label);
