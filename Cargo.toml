@@ -1,6 +1,6 @@
 [package]
 name="pepekey"
-version="1.5.5"
+version="1.5.6"
 license="GPL-3.0-or-later"
 edition="2021"
 [lib]

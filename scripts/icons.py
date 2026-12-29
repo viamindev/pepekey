@@ -1,4 +1,4 @@
-"""Export the Linux and Windows icons after running build.sh on macOS."""
+"""Export the Windows icon after running build.sh on macOS."""
 from pathlib import Path
 import struct
 
@@ -7,7 +7,6 @@ icons = root / 'target/PepeKey.iconset'
 sizes = [16, 32, 64, 128, 256]
 images = [(icons / (f'icon_{n}x{n}.png' if n != 64 else 'icon_32x32@2x.png')).read_bytes()
           for n in sizes]
-(root / 'linux/pepekey.png').write_bytes(images[3])
 table = bytearray(struct.pack('<HHH', 0, 1, len(images)))
 offset = 6 + 16 * len(images)
 for size, image in zip(sizes, images):

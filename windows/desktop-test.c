@@ -66,10 +66,10 @@ int main(int argc, char **argv) {
     HWND b = control(0, 1);
     followField();
     assert(field.edit == b);
-    assert(sendText(L"Hello\nмир"));
+    assert(sendText(L"Hello\nмир", TRUE));
     assert(GetWindowTextW(b, buf, 256) && !wcscmp(buf, L"Hello мир"));
     SendMessageW(b, EM_SETSEL, 0, -1);
-    assert(!sendText(L"no"));
+    assert(!sendText(L"no", TRUE));
     clearTarget();
     SetFocus(a);
     SetWindowTextW(a, L"Start | End");

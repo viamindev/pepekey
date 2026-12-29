@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=PepeKey
-Comment=Offline Russian and English dictation
-Comment[ru]=Локальная диктовка на русском и английском
-Exec=/opt/pepekey/pepekey
-Icon=pepekey
-Categories=AudioVideo;Audio;Utility;
-Terminal=false

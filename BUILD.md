@@ -6,7 +6,7 @@ Use macOS 14 or newer with Xcode Command Line Tools, Rust stable (edition 2024 s
 
 The first build fetches Cargo.lock dependencies and three pinned files from the TinyASR repository. scripts/models.sh checks their SHA-256 digests before packaging. The app does not fetch models at runtime. The build outputs a locally signed app under target/ and a ZIP and SHA-256 checksum under dist/. Run the app from a writable Applications directory. The app uses ad hoc signing. After updates, macOS may require removing the old Accessibility entry and adding the new app again.
 
-The macOS build renders the icon set from the indicator artwork. After changing the drawing, run `python3 scripts/icons.py` after `./build.sh` to refresh the checked-in Windows and Linux icons.
+The macOS build renders the icon set from the indicator artwork. After changing the drawing, run `python3 scripts/icons.py` after `./build.sh` to refresh the checked-in Windows icon.
 
 ## Verification
 
@@ -78,14 +78,6 @@ After building the app, run the following isolated UI test. It briefly registers
     clang -fobjc-arc macos/ShortcutTest.m target/release/libpepekey.a -framework Cocoa -framework AVFoundation -framework Carbon -framework AudioToolbox -framework ApplicationServices -o target/ShortcutTest
     target/ShortcutTest
 
-## Linux x86-64
-
-The experimental GTK 3 client records through PulseAudio or the PulseAudio compatibility layer of PipeWire. It copies the full result to the clipboard when you stop. Automatic typing and live field switching are not implemented on Linux. Use the record button on Wayland or when the desktop reserves Ctrl + Alt + Space. You can also bind a desktop shortcut to `/opt/pepekey/pepekey --toggle` for the DEB installation.
-
-On Ubuntu 22.04 or newer, use the DEB with `sudo apt install ./PepeKey-1.5.5-linux-x86_64.deb`. For the TAR.GZ, install `libgtk-3-0 libkeybinder-3.0-0 pulseaudio-utils`, extract the archive and run `./pepekey/pepekey`. Keep the models directory next to the executable.
-
-For a native build, use Rust stable and Cargo, curl, a C compiler, pkg-config, dpkg-dev, libgtk-3-dev and libkeybinder-3.0-dev. Run `./build-linux.sh`. The Linux workflow compares the installed package against the extracted tarball and uses a synthetic voice on a PulseAudio monitor in Xvfb.
-
 ## Session switching on Mac
 
 Run after ./build.sh. This test feeds partial and final results to the real delivery code and uses two isolated fields and a private pasteboard. Keep the fixture in front.
@@ -99,9 +91,9 @@ Run after ./build.sh. This test feeds partial and final results to the real deli
 
 Review the [Bash](install.sh) or [PowerShell](install.ps1) script first. Both retrieve the numbered Git tag for local builds. Quit PepeKey before installing. The fast commands in the README use prebuilt packages and check SHA-256. Local builds require Git, Rust with Cargo and the platform tools above. Internet access is needed for dependencies and models.
 
-Для сборки у себя установите Git, Rust и инструменты сборки для своей платформы. На Mac нужны Xcode Command Line Tools. Для Linux установите зависимости из раздела Linux, включая инструменты упаковки DEB. На Windows нужен rustup. Скрипт проверяет контрольную сумму LLVM-MinGW перед распаковкой, если подходящий компилятор отсутствует.
+Для сборки у себя установите Git, Rust и инструменты сборки для своей платформы. На Mac нужны Xcode Command Line Tools. На Windows нужен rustup. Скрипт проверяет контрольную сумму LLVM-MinGW перед распаковкой, если подходящий компилятор отсутствует.
 
-**macOS and Linux**
+**macOS**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/viamindev/pepekey/main/install.sh | bash -s -- --source
@@ -117,4 +109,4 @@ The Windows source command installs to `%LOCALAPPDATA%\Programs\PepeKey-Source`.
 
 ### Signed updates
 
-Keep the Ed25519 signing key outside the checkout. The client pins the public key in `src/updates.pub`. Only the release machine needs the private key. With OpenSSL 3, set `OPENSSL` to its executable and `PEPEKEY_UPDATE_KEY` to the private key file. Place all five verified packages and their SHA-256 files in `dist/`, run `scripts/sign-updates.sh` and then `cargo test --release update::tests::check_distribution -- --ignored`. Attach `dist/updates.txt` alongside the packages before marking the release Latest. Run `cargo test --release update::tests::published_catalogue -- --ignored` after publication. This signature protects in-app updates and is independent of Authenticode and Apple Developer ID.
+Keep the Ed25519 signing key outside the checkout. The client pins the public key in `src/updates.pub`. Only the release machine needs the private key. With OpenSSL 3, set `OPENSSL` to its executable and `PEPEKEY_UPDATE_KEY` to the private key file. Place all three verified packages and their SHA-256 files in `dist/`, run `scripts/sign-updates.sh` and then `cargo test --release update::tests::check_distribution -- --ignored`. Attach `dist/updates.txt` alongside the packages before marking the release Latest. Run `cargo test --release update::tests::published_catalogue -- --ignored` after publication. This signature protects in-app updates and is independent of Authenticode and Apple Developer ID.

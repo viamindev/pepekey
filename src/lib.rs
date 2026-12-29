@@ -1,3 +1,4 @@
+#[cfg(any(windows, target_os = "macos"))]
 mod update;
 mod focus;
 use std::{

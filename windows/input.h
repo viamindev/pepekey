@@ -36,9 +36,11 @@ static BOOL incomplete, clipboardUsed;
 static DWORD pasteSequence;
 static DWORD typedEnd = MAXDWORD;
 static size_t frozen;
+static ULONGLONG previewDue;
 static void resetWords(void) {
     typedEnd = MAXDWORD;
     frozen = 0;
+    previewDue = 0;
     free(typed);
     typed = NULL;
     free(draft);
@@ -331,7 +333,7 @@ static BOOL modifiersHeld(void) {
            0x8000;
 }
 #include "uia-edit.h"
-static BOOL sendText(const wchar_t *text) {
+static BOOL sendText(const wchar_t *text, BOOL verifyLive) {
     if (field.edit && *text) {
         DWORD before, after;
         DWORD_PTR ignored;
@@ -367,6 +369,18 @@ static BOOL sendText(const wchar_t *text) {
             problem = REFUSED;
             return FALSE;
         }
+        // SendInput reports queued keys, even when beforeinput cancels the edit.
+        // Never advance the transcript or resend an ambiguous keyboard batch.
+        if (verifyLive && field.caret) {
+            wchar_t batch[513];
+            wmemcpy(batch, text, n);
+            batch[n] = 0;
+            if (!waitForCaret(batch, 650)) {
+                if (problem != MOVED && problem != PROTECTED_FIELD)
+                    problem = UNCONFIRMED;
+                return FALSE;
+            }
+        }
         text += n;
         started = TRUE;
     }
@@ -379,8 +393,19 @@ static BOOL rangeMatches(HWND h, DWORD first, DWORD last) {
 }
 static BOOL writePart(const wchar_t *text) {
     size_t n = typed ? wcslen(typed) : 0;
+    if (n && field.caret) {
+        // Field identity alone does not detect a manual edit or a moved caret.
+        size_t start = n > 64 ? n - 64 : 0;
+        if (IS_LOW_SURROGATE(typed[start]))
+            start++;
+        if (!waitForCaret(typed + start, 120)) {
+            if (problem == NO_PROBLEM)
+                problem = MOVED;
+            return FALSE;
+        }
+    }
     if (!n || !wcsncmp(typed, text, n))
-        return sendText(text + n);
+        return sendText(text + n, TRUE);
     if (field.uia)
         return reviseUIA(text);
     HWND h = field.edit;
@@ -413,7 +438,15 @@ static BOOL writePart(const wchar_t *text) {
     free(buffer);
     if (!matches)
         return FALSE;
-    wchar_t *replacement = _wcsdup(text);
+    // Keep the unchanged prefix in place. Selecting the entire transcript
+    // on every correction makes native editors jump back to its beginning.
+    size_t prefix = 0;
+    while (prefix < n && typed[prefix] == text[prefix])
+        prefix++;
+    if (prefix && IS_HIGH_SURROGATE(typed[prefix - 1]))
+        prefix--;
+    first += (DWORD)prefix;
+    wchar_t *replacement = _wcsdup(text + prefix);
     if (!replacement)
         return FALSE;
     for (wchar_t *c = replacement; *c; c++)
@@ -475,7 +508,20 @@ static BOOL rememberTranscript(const wchar_t *text) {
     lastTranscript = copy;
     return TRUE;
 }
+// The recognizer suppresses identical partials. A short pause (even after
+// a single word) must make progress without waiting for another callback.
+// Follow a changed field only on a fresh ASR event, never on a timer.
+static void flushPreview(void) {
+    if (!previewDue || GetTickCount64() < previewDue || modifiersHeld())
+        return;
+    previewDue = 0;
+    if (!draft || !*draft || (typed && !wcscmp(typed, draft)) ||
+        (field.uia && (!field.caret || wcslen(draft) > frozen + 240)) || !sameField())
+        return;
+    typeDraft(_wcsdup(draft));
+}
 static void partial(wchar_t *text) {
+    previewDue = 0;
     // Take the boundary before updating the snapshot. Include words heard
     // during a transient focus failure even if we cannot display them yet.
     BOOL readyToType = followField();
@@ -484,7 +530,7 @@ static void partial(wchar_t *text) {
     const wchar_t *part = segment(text);
     if (!part)
         return;
-    if (!field.edit && (!field.caret || modifiersHeld()))
+    if (!field.edit && !field.caret)
         return;
     size_t cut = 0, previous = typed ? wcslen(typed) : 0;
     for (size_t i = 0; draft && part[i] && draft[i] == part[i]; i++) {
@@ -495,7 +541,10 @@ static void partial(wchar_t *text) {
     }
     free(olderDraft);
     olderDraft = draft;
-    draft = _wcsdup(part);
+    draft = singleLine(part);
+    previewDue = GetTickCount64() + 320;
+    if (!field.edit && modifiersHeld())
+        return;
     // Keep provisional UIA words inside the verifiable correction range.
     // Longer phrases continue with model commits, without a session limit.
     if (cut <= previous || (field.uia && cut > frozen + 240))
@@ -511,12 +560,14 @@ static void confirmed(const wchar_t *text) {
     BOOL readyToType = followField();
     if (hasField() && (!lastTranscript || wcslen(text) > wcslen(lastTranscript)) && !rememberTranscript(text))
         return;
-    if (!readyToType || !field.uia || modifiersHeld())
+    if (!readyToType || (!field.edit && modifiersHeld()))
         return;
     const wchar_t *part = segment(text);
     if (!part || !*part)
         return;
     size_t n = wcslen(part);
+    if (draft && (n >= wcslen(draft) || wcsncmp(draft, part, n)))
+        previewDue = 0;
     if (!typed || (n >= wcslen(typed) && wcscmp(typed, part)))
         typeDraft(singleLine(part));
     if (typed && !wcsncmp(typed, part, n))
@@ -554,7 +605,7 @@ static BOOL pasteFinal(HWND owner, const wchar_t *text) {
     if (!field.uia || typed || !*text || modifiersHeld() || !sameField())
         return FALSE;
     if (!copyText(owner, text))
-        return sendText(text);
+        return sendText(text, FALSE);
     clipboardUsed = TRUE;
     pasteSequence = GetClipboardSequenceNumber();
     if (!sameField() || modifiersHeld() || GetClipboardOwner() != owner ||

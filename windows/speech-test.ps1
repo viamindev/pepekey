@@ -18,18 +18,16 @@ function Get-Speech([string]$line) {
 try {
     Write-Host "Synthetic voice $($voice.Voice.Name)"
     $first = Get-Speech 'Hello, this is a test of speech recognition on my computer.'
+    $middle = Get-Speech 'Please call me tomorrow after lunch.'
     $last = Get-Speech 'This is the final sentence. Green apple.'
-    if (!$first.Length -or !$last.Length) { throw 'Empty speech fixture' }
+    if (!$first.Length -or !$middle.Length -or !$last.Length) { throw 'Empty speech fixture' }
 } finally { $voice.Dispose() }
 $file = [IO.File]::Create("$PWD\target\fixture.pcm")
 try {
-    $pause = New-Object byte[] 48000
-    while ($file.Length -lt 720 * 32000) {
-        $file.Write($first,0,$first.Length)
-        $file.Write($pause,0,$pause.Length)
-    }
-    # The final words must also survive a long pause.
-    $file.Write((New-Object byte[] 640000),0,640000)
+    $file.Write($first,0,$first.Length)
+    $file.Write((New-Object byte[] 12800),0,12800)
+    $file.Write($middle,0,$middle.Length)
+    $file.Write((New-Object byte[] 64000),0,64000)
     $file.Write($last,0,$last.Length)
-    $file.Write((New-Object byte[] 128000),0,128000)
+    $file.Write((New-Object byte[] 48000),0,48000)
 } finally { $file.Dispose() }

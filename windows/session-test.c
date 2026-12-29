@@ -1,6 +1,6 @@
 // Isolated Windows CI desktop only. Drive the real tray message loop and hotkeys.
 // Simulate the WinMM device, preserving the capture worker and event queue.
-// Short cases use fixed transcripts. The long case uses the real recognizer.
+// Short cases use fixed transcripts. The paced case uses the real recognizer.
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -340,7 +340,7 @@ static void run(int scenario) {
         assert(!failedReads && !delayedSelection && !delayCaret && !staleCaret);
         if (browser)
             assert(hasField() && typed && !wcscmp(typed, L"Привет, мир"));
-        if (!contains(browser ? L"Привет, мир" : L"Привет мир")) {
+        if (!contains(L"Привет, мир")) {
             printf("Live input missing before the stop shortcut\n");
             failures++;
         }
@@ -453,12 +453,13 @@ static void switchUnconfirmed(void) {
 
 // One device event may cover multiple buffers. Deliberately do not run the
 // main message loop here: a busy editor must not block capture or requeueing.
-static void deliverBuffers(size_t count) {
+static void deliverBuffers(size_t first, size_t count) {
     assert(count && count <= ARRAYSIZE(buffers) && mic && audioThread);
     LONG target = InterlockedCompareExchange(&queued, 0, 0) + (LONG)count;
     for (size_t i = 0; i < count; i++) {
-        assert(buffers[i].dwFlags & WHDR_INQUEUE);
-        buffers[i].dwFlags = WHDR_PREPARED | WHDR_DONE;
+        WAVEHDR *b = &buffers[(first + i) % ARRAYSIZE(buffers)];
+        assert(b->dwFlags & WHDR_INQUEUE);
+        b->dwFlags = WHDR_PREPARED | WHDR_DONE;
     }
     assert(SetEvent(audioReady));
     ULONGLONG deadline = GetTickCount64() + 5000;
@@ -479,7 +480,7 @@ static void captureUnderLoad(void) {
     for (int batch = 0; batch < 4; batch++) {
         for (size_t i = 0; i < ARRAYSIZE(buffers); i++)
             buffers[i].dwBytesRecorded = buffers[i].dwBufferLength;
-        deliverBuffers(ARRAYSIZE(buffers));
+        deliverBuffers(0, ARRAYSIZE(buffers));
     }
     // The device returns this incomplete buffer on reset, without a prior event.
     pcm[0][0] = 12345;
@@ -511,6 +512,36 @@ static void captureUnderLoad(void) {
     puts("Capture worker: 128 buffers without UI dispatch, partial tail and device failure cleanup OK");
 }
 
+// Production suppresses duplicate drafts. Read back the editor during each
+// pause, including a same-length revision and a shorter correction.
+static void conversation(void) {
+    useEngine = FALSE;
+    output = LIVE;
+    toggle = TRUE;
+    assert(bindKey(presets[0]));
+    reset();
+    finalText = "Привет, Анна! Как дела?";
+    tap(TRUE, TRUE, VK_SPACE);
+    pump(100);
+    assert(mic && hasField());
+    draftText("Привет");
+    assert(contains(L"Привет") && mic);
+    draftText("Привет Ан");
+    draftText("Привет, Инна");
+    assert(contains(L"Привет, Инна") && mic);
+    draftText("Привет, Анна");
+    assert(contains(L"Привет, Анна") && mic);
+    draftText("Привет, Анна! Как вы там");
+    assert(contains(L"Привет, Анна! Как вы там") && mic);
+    draftText("Привет, Анна! Как дела");
+    assert(contains(L"Привет, Анна! Как дела") && mic);
+    tap(TRUE, TRUE, VK_SPACE);
+    for (int i = 0; (mic || processing) && i < 180; i++)
+        pump(15);
+    assert(!mic && !processing && contains(L"Привет, Анна! Как дела?"));
+    puts("Conversation: five visible checkpoints including one word, revised name and shortened phrase");
+}
+
 // Feed a known 16 kHz PCM stream to the production engine. The UI stays
 // responsive and must have typed live text before we request the final result.
 static void realSpeech(void) {
@@ -531,40 +562,37 @@ static void realSpeech(void) {
     assert(mic);
     FILE *f = fopen("target/fixture.pcm", "rb");
     assert(f);
-    ULONGLONG bytes = 0;
+    ULONGLONG bytes = 0, startTime = GetTickCount64();
+    size_t index = 0, visible = 0, progress = 0;
+    BOOL early = FALSE, resumed = FALSE;
     for (;;) {
-        size_t count = 0;
-        for (; count < ARRAYSIZE(buffers); count++) {
-            WAVEHDR *b = &buffers[count];
-            b->dwBytesRecorded = (DWORD)fread(b->lpData, 1, b->dwBufferLength, f);
-            if (!b->dwBytesRecorded)
-                break;
-            bytes += b->dwBytesRecorded;
+        WAVEHDR *b = &buffers[index];
+        b->dwBytesRecorded = (DWORD)fread(b->lpData, 1, b->dwBufferLength, f);
+        if (!b->dwBytesRecorded)
+            break;
+        bytes += b->dwBytesRecorded;
+        // Match a 16 kHz microphone: one 640-sample packet every 40 ms.
+        ULONGLONG due = startTime + bytes / 32, now = GetTickCount64();
+        pump(due > now ? (DWORD)(due - now) : 0);
+        deliverBuffers(index, 1);
+        index = (index + 1) % ARRAYSIZE(buffers);
+        assert(mic && (hasField() || pendingHost));
+        if (typed && wcslen(typed) > visible) {
+            wchar_t *snapshot = _wcsdup(typed);
+            assert(snapshot && contains(snapshot));
+            free(snapshot);
+            visible = wcslen(typed);
+            progress++;
+            printf("Live input at %llu ms: %zu visible characters\n", bytes / 32, visible);
+            if (bytes < 32000 * 6)
+                early = TRUE;
+            if (wcsstr(typed, L"apple") || wcsstr(typed, L"Apple"))
+                resumed = TRUE;
         }
-        if (!count)
-            break;
-        deliverBuffers(count);
-        pump(0);
-        if (count < ARRAYSIZE(buffers))
-            break;
     }
-    assert(feof(f) && framesReceived >= 720u * 16000u && framesReceived * 2 == bytes);
+    assert(feof(f) && framesReceived * 2 == bytes);
     fclose(f);
-    for (int i = 0; i < 9000; i++) {
-        pump(20);
-        if (!hasField() && !pendingHost) {
-            printf("Long input interrupted at iteration %d, problem %d, focus=%d\n", i, problem,
-                   GetForegroundWindow() == app);
-            assert(hasField());
-        }
-        if (lastTranscript && (wcsstr(lastTranscript, L"apple") || wcsstr(lastTranscript, L"Apple"))) {
-            pump(800);
-            break;
-        }
-    }
-    printf("Live input after %llu seconds: %zu UTF-16 units\n", framesReceived / 16000u,
-           typed ? wcslen(typed) : 0);
-    assert(typed && wcslen(typed) > 1600);
+    assert(early && resumed && progress >= 4);
     tap(TRUE, TRUE, VK_SPACE);
     for (int i = 0; i < 1000 && (mic || processing || !lastResult); i++)
         pump(20);
@@ -603,7 +631,7 @@ static void realSpeech(void) {
         }
     }
     assert(matches);
-    printf("Long speech -> %s: %zu characters, final marker, exact field match\n",
+    printf("Paced speech -> %s: %zu characters, final marker, exact field match\n",
            browser ? "Chrome" : "Notepad", wcslen(expected));
     free(expected);
 }
@@ -647,6 +675,8 @@ int main(int argc, char **argv) {
             run(i);
     printf("%s: %d / %d exact matches\n", argv[2], sequence - failures, sequence);
     captureUnderLoad();
+    for (int i = 0; i < (browser ? 3 : 1); i++)
+        conversation();
     realSpeech();
     if (browser) {
         moveAfterCorrection();

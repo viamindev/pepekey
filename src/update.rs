@@ -122,17 +122,10 @@ fn fetch(url: &str, out: &Path, small: bool) -> Result<()> {
     }
     Ok(())
 }
-fn suffix(exe: &Path) -> &'static str {
-    if cfg!(target_os = "macos") {
-        "arm64.zip"
-    } else if cfg!(windows) {
-        "windows-x64-setup.exe"
-    } else if exe == Path::new("/opt/pepekey/pepekey") {
-        "linux-x86_64.deb"
-    } else {
-        "linux-x86_64.tar.gz"
-    }
-}
+#[cfg(target_os = "macos")]
+const SUFFIX: &str = "arm64.zip";
+#[cfg(windows)]
+const SUFFIX: &str = "windows-x64-setup.exe";
 
 #[cfg(unix)]
 fn run(command: &mut Command) -> Result<()> {
@@ -181,61 +174,6 @@ fn apply(exe: &Path, package: &Path) -> Result<()> {
     }
     let _ = fs::remove_dir_all(staging);
     Ok(())
-}
-#[cfg(target_os = "linux")]
-fn apply(exe: &Path, package: &Path) -> Result<()> {
-    use std::os::unix::process::CommandExt;
-    if suffix(exe).ends_with(".deb") {
-        run(Command::new("/usr/bin/pkexec")
-            .args(["/usr/bin/dpkg", "-i"])
-            .arg(package))?;
-    } else {
-        let root = exe.parent().ok_or("no parent")?;
-        if !root.join("models").is_dir() || !exe.ends_with("pepekey") {
-            return Err("unknown installation".into());
-        }
-        let stage = tempfile::Builder::new()
-            .prefix(".pepekey-")
-            .tempdir_in(root)?;
-        run(Command::new("/usr/bin/tar")
-            .arg("-xzf")
-            .arg(package)
-            .arg("-C")
-            .arg(stage.path()))?;
-        let new = stage.path().join("pepekey");
-        let files = [
-            "LICENSE",
-            "LICENSE-nnnoiseless",
-            "NOTICE.md",
-            "THIRD-PARTY.txt",
-            "pepekey.png",
-            "models/en-ru-uk.tzf.gz",
-            "models/tinypar.tpar.gz",
-            "models/silero_vad.onnx.gz",
-            "pepekey",
-        ];
-        if files
-            .iter()
-            .any(|f| !new.join(f).is_file() || !root.join(f).is_file())
-        {
-            return Err("incomplete package".into());
-        }
-        let stage = stage.keep();
-        for (i, f) in files.iter().enumerate() {
-            if let Err(e) = replace(&root.join(f), &new.join(f), &stage.join(i.to_string())) {
-                for j in (0..i).rev() {
-                    fs::rename(stage.join(j.to_string()), root.join(files[j]))?;
-                }
-                return Err(e);
-            }
-        }
-        let _ = fs::remove_dir_all(stage);
-    }
-    let _ = fs::remove_file(package);
-    if let Some(dir) = package.parent() {
-        let _ = fs::remove_dir(dir);
-    }
-    Err(Command::new(exe).exec().into())
 }
 #[cfg(windows)]
 fn apply(exe: &Path, package: &Path) -> Result<()> {
@@ -308,11 +246,7 @@ fn perform(requested: u32) -> Result<i32> {
         &catalogue,
         true,
     )?;
-    let release = verify(
-        &fs::read_to_string(&catalogue)?,
-        hex(KEY.trim())?,
-        suffix(&exe),
-    )?;
+    let release = verify(&fs::read_to_string(&catalogue)?, hex(KEY.trim())?, SUFFIX)?;
     fs::remove_file(catalogue)?;
     if release.code <= version(CURRENT).ok_or("current version")? {
         return Ok(0);
@@ -374,13 +308,7 @@ mod tests {
     #[ignore = "requires a complete signed release in dist"]
     fn check_distribution() {
         let data = fs::read_to_string("dist/updates.txt").unwrap();
-        for kind in [
-            "arm64.zip",
-            "windows-x64.zip",
-            "windows-x64-setup.exe",
-            "linux-x86_64.deb",
-            "linux-x86_64.tar.gz",
-        ] {
+        for kind in ["arm64.zip", "windows-x64.zip", "windows-x64-setup.exe"] {
             let item = verify(&data, hex(KEY.trim()).unwrap(), kind).unwrap();
             assert_eq!(item.tag, CURRENT);
             let digest = Sha256::digest(fs::read(Path::new("dist").join(&item.file)).unwrap());

@@ -404,7 +404,7 @@ static void menu(void) {
     updateLabel(update, ARRAYSIZE(update));
     AppendMenuW(m, (checking || mic || processing) ? MF_GRAYED : 0, 80, update);
     AppendMenuW(m, installing ? MF_GRAYED : 0, 99, UI("Выйти", "Quit"));
-    AppendMenuW(m, MF_GRAYED, 0, L"PepeKey 1.5.5");
+    AppendMenuW(m, MF_GRAYED, 0, L"PepeKey 1.5.6");
     POINT p;
     GetCursorPos(&p);
     SetForegroundWindow(window);
@@ -562,6 +562,8 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
                         (keyModifiers(TRUE) & HIWORD(shortcut)) == HIWORD(shortcut);
             if (!toggle && !down)
                 stop(FALSE);
+            else if (output == LIVE)
+                flushPreview();
         }
         return 0;
     case WM_POWERBROADCAST:

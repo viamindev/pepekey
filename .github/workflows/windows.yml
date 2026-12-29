@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['windows/**', 'src/**', 'upstream/**', 'Cargo.*', 'Motion.h', 'Pepe.h', 'FieldBoundary.h', 'install.ps1', '.github/workflows/windows.yml']
+    paths: ['windows/**', 'src/**', 'upstream/**', 'Cargo.*', 'Motion.h', 'Pepe.h', 'TrayIcon.h', 'FieldBoundary.h', 'install.ps1', '.github/workflows/windows.yml']
 permissions:
   contents: read
 jobs:
@@ -20,7 +20,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           [void][scriptblock]::Create((Get-Content -Raw install.ps1))
           ./install.ps1 -BuildOnly -DesktopTest
-      - name: Generate twelve minutes of synthetic speech with a distinct ending
+      - name: Generate three short phrases with natural pauses
         shell: powershell
         run: ./windows/speech-test.ps1
       - name: Repeated dictation in Notepad

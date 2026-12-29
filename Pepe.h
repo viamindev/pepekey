@@ -8,8 +8,6 @@
 #include "macos/Canvas.h"
 #elif defined(_WIN32)
 #include "windows/canvas.h"
-#else
-#include "linux/canvas.h"
 #endif
 
 typedef struct {
