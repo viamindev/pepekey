@@ -31,22 +31,20 @@ typedef enum {
     CAPTURE_FAILED
 } InputProblem;
 static InputProblem problem;
-static wchar_t *typed, *draft, *olderDraft, *boundary, *lastTranscript;
+static wchar_t *typed, *draft, *boundary, *lastTranscript;
 static BOOL incomplete, clipboardUsed;
 static DWORD pasteSequence;
 static DWORD typedEnd = MAXDWORD;
-static size_t frozen;
+static int previewRetries;
 static ULONGLONG previewDue;
 static void resetWords(void) {
     typedEnd = MAXDWORD;
-    frozen = 0;
+    previewRetries = 0;
     previewDue = 0;
     free(typed);
     typed = NULL;
     free(draft);
     draft = NULL;
-    free(olderDraft);
-    olderDraft = NULL;
 }
 
 enum { LIVE, AFTER, COPY };
@@ -306,7 +304,10 @@ static BOOL followField(void) {
         return recoverTarget();
     Field next = editable();
     BOOL same = FALSE;
-    if (!compareFields(field, next, &same) || (!same && !next.edit && !next.caret)) {
+    BOOL compared = compareFields(field, next, &same);
+    if (compared && !same && next.uia && !next.caret)
+        problem = BUSY; // The newly focused editor has not published its caret yet.
+    if (!compared || (!same && !next.edit && !next.caret)) {
         releaseField(&next);
         if (problem != BUSY)
             stopTyping(problem ? problem : MOVED);
@@ -512,44 +513,49 @@ static BOOL rememberTranscript(const wchar_t *text) {
 // a single word) must make progress without waiting for another callback.
 // Follow a changed field only on a fresh ASR event, never on a timer.
 static void flushPreview(void) {
-    if (!previewDue || GetTickCount64() < previewDue || modifiersHeld())
+    if (!previewDue || GetTickCount64() < previewDue || (field.uia && modifiersHeld()))
         return;
     previewDue = 0;
-    if (!draft || !*draft || (typed && !wcscmp(typed, draft)) ||
-        (field.uia && (!field.caret || wcslen(draft) > frozen + 240)) || !sameField())
+    if (!draft || !*draft || (typed && !wcscmp(typed, draft)) || (field.uia && !field.caret))
         return;
-    typeDraft(_wcsdup(draft));
+    if (sameField())
+        typeDraft(_wcsdup(draft));
+    if (problem == BUSY && hasField() && previewRetries-- > 0)
+        previewDue = GetTickCount64() + 90;
 }
 static void partial(wchar_t *text) {
     previewDue = 0;
     // Take the boundary before updating the snapshot. Include words heard
     // during a transient focus failure even if we cannot display them yet.
     BOOL readyToType = followField();
-    if (!hasField() || !rememberTranscript(text) || !readyToType)
+    if (!hasField() || !rememberTranscript(text))
         return;
     const wchar_t *part = segment(text);
-    if (!part)
+    if (!part || (!field.edit && !field.caret))
         return;
-    if (!field.edit && !field.caret)
+    wchar_t *line = singleLine(part);
+    if (!line)
         return;
-    size_t cut = 0, previous = typed ? wcslen(typed) : 0;
-    for (size_t i = 0; draft && part[i] && draft[i] == part[i]; i++) {
-        if (field.uia && (!olderDraft || olderDraft[i] != part[i]))
-            break;
-        if (part[i] == L' ')
+    size_t cut = 0;
+    for (size_t i = 0; draft && line[i] && draft[i] == line[i]; i++)
+        if (line[i] == L' ')
             cut = i;
+    free(draft);
+    draft = line;
+    previewRetries = 3;
+    previewDue = GetTickCount64() + (field.edit && readyToType ? 0 : 320);
+    if (!readyToType)
+        return;
+    // Native controls can replace their exact range immediately. For web
+    // editors show shared words first, then the whole draft during a pause.
+    // Only the *changed suffix* is bounded in reviseUIA, not the utterance.
+    if (field.edit) {
+        flushPreview();
+        return;
     }
-    free(olderDraft);
-    olderDraft = draft;
-    draft = singleLine(part);
-    previewDue = GetTickCount64() + 320;
-    if (!field.edit && modifiersHeld())
+    if (modifiersHeld() || !cut || (typed && cut <= wcslen(typed)))
         return;
-    // Keep provisional UIA words inside the verifiable correction range.
-    // Longer phrases continue with model commits, without a session limit.
-    if (cut <= previous || (field.uia && cut > frozen + 240))
-        return;
-    wchar_t *next = _wcsdup(part);
+    wchar_t *next = _wcsdup(line);
     if (next)
         next[cut] = 0;
     typeDraft(next);
@@ -565,13 +571,16 @@ static void confirmed(const wchar_t *text) {
     const wchar_t *part = segment(text);
     if (!part || !*part)
         return;
-    size_t n = wcslen(part);
-    if (draft && (n >= wcslen(draft) || wcsncmp(draft, part, n)))
+    wchar_t *line = singleLine(part);
+    if (!line)
+        return;
+    size_t n = wcslen(line);
+    if (draft && (n >= wcslen(draft) || wcsncmp(draft, line, n)))
         previewDue = 0;
-    if (!typed || (n >= wcslen(typed) && wcscmp(typed, part)))
-        typeDraft(singleLine(part));
-    if (typed && !wcsncmp(typed, part, n))
-        frozen = n;
+    if (!typed || (n >= wcslen(typed) && wcscmp(typed, line)))
+        typeDraft(line);
+    else
+        free(line);
 }
 static BOOL copyText(HWND owner, const wchar_t *text) {
     size_t bytes = (wcslen(text) + 1) * sizeof(wchar_t);

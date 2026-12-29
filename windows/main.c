@@ -20,6 +20,7 @@ extern float speech_level(void);
 enum { TRAY = WM_APP + 1, RESULT, UPDATE_RESULT, WATCH = 2, WAIT_RELEASE, DAILY, KEY_ID = 10 };
 static HWND window;
 static NOTIFYICONDATAW tray;
+#include "tray.h"
 static UINT taskbar;
 static BOOL ready, processing, discard, bound;
 static DWORD ru, en, toggle, focus, sound, output, shortcut;
@@ -66,6 +67,8 @@ static void settings(BOOL save) {
 static void status(const wchar_t *s, BOOL notify) {
     formatShortcut(shortcut, shortcutName, ARRAYSIZE(shortcutName));
     tray.uFlags = NIF_TIP;
+    refreshIcon(mic ? TrayListen : processing ? TrayThink : !bound || (!ready && notify) ? TrayAlert :
+                !ready ? TrayThink : TrayRest);
     swprintf(tray.szTip, ARRAYSIZE(tray.szTip), L"PepeKey · %ls · %ls", s, shortcutName);
     if (notify) {
         tray.uFlags |= NIF_INFO;
@@ -77,6 +80,7 @@ static void status(const wchar_t *s, BOOL notify) {
 }
 static void addTray(void) {
     tray.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    refreshIcon(ownedIcon ? currentPose : TrayThink);
     Shell_NotifyIconW(NIM_ADD, &tray);
 }
 static void idle(BOOL notify) {
@@ -114,7 +118,8 @@ typedef struct Reply {
     wchar_t text[];
 } Reply;
 static SRWLOCK lock = SRWLOCK_INIT;
-static Reply *head, *tail, *pendingFinal;
+static Reply *head, *pendingFinal;
+static Reply **tailSlot = &head;
 static ULONGLONG finalDeadline;
 static void report(int code, const char *s) {
     int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
@@ -124,11 +129,18 @@ static void report(int code, const char *s) {
     reply->code = code;
     MultiByteToWideChar(CP_UTF8, 0, s, -1, reply->text, n);
     AcquireSRWLockExclusive(&lock);
-    if (tail)
-        tail->next = reply;
-    else
-        head = reply;
-    tail = reply;
+    // Keep only the newest consecutive preview while an editor is slow.
+    // Its predecessor already owns a wake-up. Never skip commits or finals.
+    Reply *last = *tailSlot;
+    if (code == 2 && last && last->code == 2) {
+        *tailSlot = reply;
+        ReleaseSRWLockExclusive(&lock);
+        free(last);
+        return;
+    }
+    if (last)
+        tailSlot = &last->next;
+    *tailSlot = reply;
     ReleaseSRWLockExclusive(&lock);
     PostMessageW(window, RESULT, 0, 0);
 }
@@ -137,8 +149,8 @@ static Reply *takeReply(void) {
     Reply *r = head;
     if (r) {
         head = r->next;
-        if (!head)
-            tail = NULL;
+        if (tailSlot == &r->next)
+            tailSlot = &head;
     }
     ReleaseSRWLockExclusive(&lock);
     return r;
@@ -301,6 +313,9 @@ static const wchar_t *clipboardStatus(void) {
         return UI("Проверьте поле · Полный текст в буфере", "Check the field · Full text copied");
     }
 }
+static void typingPaused(void) {
+    status(UI("Ввод приостановлен · Итог в буфер", "Typing paused · Copy to clipboard"), FALSE);
+}
 static void result(int code, wchar_t *s) {
     if (code < 0) {
         stop(TRUE);
@@ -315,14 +330,16 @@ static void result(int code, wchar_t *s) {
         idle(TRUE);
         return;
     }
-    if (code == 3) {
-        if (mic && output == LIVE)
-            confirmed(s);
-        return;
-    }
-    if (code == 2) {
-        if (mic && output == LIVE)
-            partial(s);
+    if (code == 2 || code == 3) {
+        if (mic && output == LIVE) {
+            BOOL attached = hasField();
+            if (code == 3)
+                confirmed(s);
+            else
+                partial(s);
+            if (attached && !hasField())
+                typingPaused();
+        }
         return;
     }
     processing = FALSE;
@@ -506,6 +523,14 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         return 0;
     }
     switch (msg) {
+    case WM_DISPLAYCHANGE:
+    case WM_DPICHANGED:
+        if (ownedIcon) {
+            tray.uFlags = NIF_ICON;
+            refreshIcon(currentPose);
+            Shell_NotifyIconW(NIM_MODIFY, &tray);
+        }
+        return 0;
     case TRAY:
         if (l == WM_RBUTTONUP || l == WM_LBUTTONUP) {
             if (picker)
@@ -562,8 +587,11 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
                         (keyModifiers(TRUE) & HIWORD(shortcut)) == HIWORD(shortcut);
             if (!toggle && !down)
                 stop(FALSE);
-            else if (output == LIVE)
+            else if (output == LIVE && previewDue && hasField()) {
                 flushPreview();
+                if (!hasField())
+                    typingPaused();
+            }
         }
         return 0;
     case WM_POWERBROADCAST:
@@ -597,6 +625,8 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (bound)
             UnregisterHotKey(h, activeId);
         Shell_NotifyIconW(NIM_DELETE, &tray);
+        if (ownedIcon)
+            DestroyIcon(ownedIcon);
         PostQuitMessage(0);
         return 0;
     }

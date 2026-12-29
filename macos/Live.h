@@ -200,7 +200,7 @@ static BOOL postKey(pid_t pid,CGKeyCode code,CGEventFlags flags,NSString *text){
  }
  }
  BOOL ok=NO;
- for(int k=0;k<8;k++){
+ for(int k=0;k<40;k++){
  if(![_field isEqual:focused(_pid)])return NO;
  if(selectedRange(f,_anchor+prefix,oldTail.length)&&[oldTail isEqual:attr(f,kAXSelectedTextAttribute)]){ok=YES;break;}
  usleep(4000);
@@ -235,7 +235,7 @@ static BOOL postKey(pid_t pid,CGKeyCode code,CGEventFlags flags,NSString *text){
  if(!newTail.length&&!postKey(_pid,kVK_Delete,0,nil))return NO;
  if(![self typeString:newTail])return NO;
  }
- for(int k=0;k<20;k++){
+ for(int k=0;k<50;k++){
  if([self matches:next]){_previous=next;complete=YES;return YES;}
  usleep(5000);
  }

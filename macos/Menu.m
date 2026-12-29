@@ -10,6 +10,7 @@ extern void close_microphone(void*);
 #import "Live.h"
 #import "FieldSession.h"
 #import "Indicator.h"
+#import "../TrayIcon.h"
 #import "Tones.h"
 #define D NSUserDefaults.standardUserDefaults
 #define flag(k) [D boolForKey:k]
@@ -158,12 +159,12 @@ static void updateReport(int code){
  return status;
 }
 -(void)refreshStatus {
- NSString *symbol=mic?@"record.circle.fill":failed||!key?@"exclamationmark.triangle":busy||!ready?@"ellipsis.circle":@"mic.fill";
  AVAuthorizationStatus access=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
- if(!mic&&!busy&&ready&&(access==AVAuthorizationStatusDenied||access==AVAuthorizationStatusRestricted))symbol=@"mic.slash";
- else if(copied)symbol=@"doc.on.clipboard";
+ BOOL blocked=access==AVAuthorizationStatusDenied||access==AVAuthorizationStatusRestricted;
+ TrayPose pose=mic?TrayListen:failed||!key||blocked?TrayAlert:busy||!ready?TrayThink:TrayRest;
  NSString *status=[self statusText];
- tray.button.image=[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:[@"PepeKey · " stringByAppendingString:status]];
+ NSString *label=[@"PepeKey · " stringByAppendingString:status];
+ tray.button.image=copied&&!mic?[NSImage imageWithSystemSymbolName:@"doc.on.clipboard" accessibilityDescription:label]:menuFrog(pose,label);
  tray.button.contentTintColor=mic?NSColor.systemRedColor:nil;
  tray.button.toolTip=[NSString stringWithFormat:@"PepeKey · %@ · %@",status,shortcutLabel()];
 }
@@ -414,7 +415,7 @@ static void updateReport(int code){
  BOOL needsAccess=(flag(@"live")||flag(@"paste"))&&!AXIsProcessTrusted();
  NSString *permissions=needsAccess
   ?UI(@"Для ввода в другие приложения разрешите PepeKey управлять Mac в разделе «Универсальный доступ».",@"Allow PepeKey in Accessibility to type into other apps.")
-  :UI(@"Нажмите значок микрофона, чтобы изменить настройки.",@"Click the microphone icon to change settings.");
+  :UI(@"Нажмите значок лягушки, чтобы изменить настройки.",@"Click the frog icon to change settings.");
  a.informativeText=[@[start,permissions,UI(@"При первом запросе разрешите микрофон и повторите сочетание.",@"When prompted, allow microphone access and use the shortcut again.")] componentsJoinedByString:@"\n\n"];
  if(needsAccess)[a addButtonWithTitle:UI(@"Настроить ввод",@"Set up typing")];
  [a addButtonWithTitle:UI(@"Закрыть",@"Close")];

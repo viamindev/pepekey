@@ -1,6 +1,7 @@
 // Standalone AppKit test. Uses synthetic meter values and isolated preferences.
 #import <Cocoa/Cocoa.h>
 #import "Indicator.h"
+#import "../TrayIcon.h"
 #include <assert.h>
 
 static float level;
@@ -47,6 +48,17 @@ int main(void){@autoreleasepool{
  [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
  [NSApp finishLaunching];
  assert(![NSBundle.mainBundle.bundleIdentifier isEqual:@"agency.viamind.local.tinyasr.menu"]);
+ NSMutableSet *icons=[NSMutableSet new];
+ for(TrayPose state=TrayRest;state<=TrayAlert;state++){
+  NSImage *icon=menuFrog(state,@"PepeKey");
+  assert(icon.isTemplate&&icon.size.width==20);
+  NSData *data=icon.TIFFRepresentation;
+  NSBitmapImageRep *rep=[NSBitmapImageRep imageRepWithData:data];
+  assert([rep colorAtX:0 y:0].alphaComponent<.05);
+  assert([rep colorAtX:rep.pixelsWide/2 y:rep.pixelsHigh/2].alphaComponent>.8);
+  [icons addObject:data];
+ }
+ assert(icons.count==4);
  Listening *indicator=[Listening new];
  TestIndicator *view=[[TestIndicator alloc]initWithFrame:indicator.contentView.bounds];
  indicator.contentView=view;

@@ -17,6 +17,20 @@ int main(int argc, char **argv) {
     window =
         CreateWindowW(L"STATIC", L"Test", WS_POPUP, 0, 0, 0, 0, NULL, NULL, GetModuleHandleW(NULL), NULL);
     assert(window);
+    for (int size = 16; size <= 32; size += 8) {
+        for (TrayPose pose = TrayRest; pose <= TrayAlert; pose++) {
+            HICON icon = frogIcon(pose, size);
+            ICONINFO info;
+            BITMAP bitmap;
+            assert(icon && GetIconInfo(icon, &info) && info.fIcon);
+            assert(GetObjectW(info.hbmColor, sizeof bitmap, &bitmap));
+            assert(bitmap.bmWidth == size && bitmap.bmHeight == size);
+            DeleteObject(info.hbmColor);
+            DeleteObject(info.hbmMask);
+            assert(DestroyIcon(icon));
+        }
+    }
+    puts("Tray: four vector poses at 16, 24 and 32 pixels OK");
     assert(!validShortcut('A') && !validShortcut(MAKELONG('A', MOD_SHIFT)) && !validShortcut(VK_F12));
     assert(validShortcut(VK_F8) && validShortcut(MAKELONG('D', MOD_CONTROL | MOD_SHIFT)));
     assert(bindKey(MAKELONG('D', MOD_CONTROL | MOD_SHIFT)));
@@ -62,7 +76,7 @@ int main(int argc, char **argv) {
     wchar_t d1[] = L"Один два", d2[] = L"Один два три", buf[256];
     partial(d1);
     partial(d2);
-    assert(GetWindowTextW(a, buf, 256) && !wcscmp(buf, L"Один"));
+    assert(GetWindowTextW(a, buf, 256) && !wcscmp(buf, d2));
     HWND b = control(0, 1);
     followField();
     assert(field.edit == b);
@@ -86,9 +100,9 @@ int main(int argc, char **argv) {
     wchar_t a1[] = L"wrong word", a2[] = L"wrong words";
     partial(a1);
     partial(a2);
-    SetWindowTextW(a, L"other");
-    SendMessageW(a, EM_SETSEL, 5, 5);
-    assert(!writePart(L"fixed") && GetWindowTextW(a, buf, 256) && !wcscmp(buf, L"other"));
+    SetWindowTextW(a, L"other words");
+    SendMessageW(a, EM_SETSEL, 11, 11);
+    assert(!writePart(L"fixed") && GetWindowTextW(a, buf, 256) && !wcscmp(buf, L"other words"));
     clearTarget();
     assert(LoadLibraryW(L"msftedit.dll"));
     HWND rich = CreateWindowW(L"RichEdit50W", L"header\r\n", WS_VISIBLE | WS_CHILD | ES_MULTILINE | 0x2000, 4,

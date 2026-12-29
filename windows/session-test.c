@@ -191,7 +191,7 @@ static void tap(BOOL ctrl, BOOL alt, WORD key) {
 }
 static BOOL contains(const wchar_t *expected) {
     wchar_t text[512] = {0};
-    for (int i = 0; i < 50; i++) {
+    for (int i = 0; i < 95; i++) {
         pump(10);
         if (browser) {
             wchar_t wanted[400];
@@ -340,7 +340,7 @@ static void run(int scenario) {
         assert(!failedReads && !delayedSelection && !delayCaret && !staleCaret);
         if (browser)
             assert(hasField() && typed && !wcscmp(typed, L"Привет, мир"));
-        if (!contains(L"Привет, мир")) {
+        if (!contains(browser ? L"Привет, мир" : L"Привет, мир сегодня")) {
             printf("Live input missing before the stop shortcut\n");
             failures++;
         }
@@ -418,6 +418,37 @@ static void refusedCorrection(void) {
     pump(200);
     assert(contains(L"Unchanged"));
     puts("Chrome: page canceled beforeinput, no replay, check-selection warning and full transcript copied");
+}
+
+// A page can consume an append without reporting an error to SendInput.
+// Moving the caret by hand must also stop the stream before the next write.
+static void interruptedAppend(BOOL move) {
+    useEngine = FALSE;
+    output = LIVE;
+    toggle = TRUE;
+    assert(bindKey(presets[0]));
+    reset();
+    finalText = move ? "Hello there" : "Unchanged suffix";
+    tap(TRUE, TRUE, VK_SPACE);
+    pump(100);
+    assert(mic && hasField());
+    const wchar_t *prefix = move ? L"Hello" : L"Unchanged";
+    draftText(move ? "Hello" : "Unchanged");
+    assert(contains(prefix));
+    if (move) {
+        tap(FALSE, FALSE, VK_LEFT);
+        pump(90);
+    }
+    draftText(finalText);
+    for (int i = 0; hasField() && i < 80; i++)
+        pump(20);
+    assert(mic && !hasField() && contains(prefix));
+    tap(TRUE, TRUE, VK_SPACE);
+    for (int i = 0; (mic || processing) && i < 180; i++)
+        pump(15);
+    assert(!mic && !processing && contains(prefix));
+    assert(clipboardMatches(move ? L"Hello there" : L"Unchanged suffix"));
+    puts(move ? "Manual caret move: no edit at new position" : "Canceled append: no replay, full text copied");
 }
 
 static void switchUnconfirmed(void) {
@@ -524,14 +555,18 @@ static void conversation(void) {
     tap(TRUE, TRUE, VK_SPACE);
     pump(100);
     assert(mic && hasField());
+    report(2, "При");
+    report(2, "Приве");
     draftText("Привет");
-    assert(contains(L"Привет") && mic);
+    if (browser)
+        missFocus = 2; // The first timer tick must retry a transient focus failure.
+    assert(contains(L"Привет") && mic && !missFocus);
     draftText("Привет Ан");
     draftText("Привет, Инна");
     assert(contains(L"Привет, Инна") && mic);
     draftText("Привет, Анна");
     assert(contains(L"Привет, Анна") && mic);
-    draftText("Привет, Анна! Как вы там");
+    draftText("Привет, Анна!\n\nКак вы там");
     assert(contains(L"Привет, Анна! Как вы там") && mic);
     draftText("Привет, Анна! Как дела");
     assert(contains(L"Привет, Анна! Как дела") && mic);
@@ -682,6 +717,8 @@ int main(int argc, char **argv) {
         moveAfterCorrection();
         refusedCorrection();
         switchUnconfirmed();
+        interruptedAppend(FALSE);
+        interruptedAppend(TRUE);
     }
     protectedInputs();
     DestroyWindow(window);

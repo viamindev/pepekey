@@ -67,6 +67,8 @@ int main(int argc,char **argv){@autoreleasepool{
  pid_t pid=child.processIdentifier;
  @try{
   FieldSession *sample=[FieldSession new];
+  sample.boundary=@"«Ещё раз»";
+  CHECK([[sample segment:@"еще раз — новая"] isEqual:@"новая"]);
   sample.boundary=@"Первая фраза.";
   CHECK([[sample segment:@"первая фраза, новая"] isEqual:@"новая"]);
   CHECK([sample segment:@"первая фразами"]==nil);
@@ -79,7 +81,11 @@ int main(int argc,char **argv){@autoreleasepool{
   id before=tab(pid,a,NO);CHECK(before&&[value(before) isEqual:@""]);
   CHECK([a isEqual:tab(pid,before,YES)]);
   CHECK([app attached]);
-  [app result:2 text:@"Первая фраза"];spin(.12);
+  for(NSString *phrase in @[@"Первая",@"Первая фаза",@"Первая фраза сегодня",@"Первая фраза"]){
+   [app result:2 text:phrase];spin(.18);
+   CHECK([app attached]&&[value(a) isEqual:phrase]);
+  }
+  NSLog(@"Live: single word, revision and shorter draft visible before stop");
   CHECK([value(a) isEqual:@"Первая фраза"]);
   NSLog(@"A -> B -> A between callbacks with unchanged caret: next partial entered A");
   id b=tab(pid,a,NO);CHECK(b&&[value(b) isEqual:@""]);

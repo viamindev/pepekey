@@ -5,13 +5,15 @@
 // Both platforms index text in UTF-16. The recognizer resends the whole
 // utterance, sometimes revising case, whitespace and sentence punctuation.
 static uint16_t fieldFold(uint16_t c) {
+    if (c == 0x401 || c == 0x451) return 0x435; // ё/е
     if ((c >= 'A' && c <= 'Z') || (c >= 0x410 && c <= 0x42f)) return c + 32;
-    if (c == 0x401) return 0x451;
     return c;
 }
 static int fieldSeparator(uint16_t c) {
     return c <= ' ' || c == ',' || c == '.' || c == '!' || c == '?' ||
-           c == ':' || c == ';' || c == 0x2026 || c == 0xa0;
+           c == ':' || c == ';' || c == 0x2026 || c == 0xa0 ||
+           c == '"' || c == 0xab || c == 0xbb || c == 0x2013 || c == 0x2014 ||
+           c == 0x201c || c == 0x201d || c == 0x201e;
 }
 // Never guess how many words to skip after a lexical rewrite. The caller
 // can wait for a later draft or fall back to the full transcript on failure.
