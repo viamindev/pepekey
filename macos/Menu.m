@@ -12,6 +12,7 @@ extern void close_microphone(void*);
 #import "Indicator.h"
 #import "../TrayIcon.h"
 #import "Tones.h"
+#import "Permissions.h"
 #define D NSUserDefaults.standardUserDefaults
 #define flag(k) [D boolForKey:k]
 @interface Menu:NSObject<NSApplicationDelegate,NSMenuDelegate>{
@@ -20,6 +21,8 @@ extern void close_microphone(void*);
  void *mic;
  BOOL ready,busy,waiting,failed;
  BOOL checking,installing,manualCheck;
+ PermissionChange permissionChange;
+ NSTimer *accessTimer;
  int available;
  pid_t target;
  NSString *noteRU,*noteEN,*test;
@@ -36,6 +39,8 @@ extern void close_microphone(void*);
 }
 -(void)press:(BOOL)down;
 -(void)updateResult:(int)code;
+-(void)requestMicrophone;
+-(void)refreshStatus;
 -(void)result:(int)code text:(NSString*)text;
 @end
 static Menu *app;
@@ -123,8 +128,15 @@ static void updateReport(int code){
 }
 -(void)applicationDidFinishLaunching:(NSNotification*)n{
  NSArray *args=NSProcessInfo.processInfo.arguments;
- if(args.count==3 && [args[1] isEqual:@"--test"])test=args[2];
- testing=test!=nil;
+ testing=[args containsObject:@"--test"];
+ if(testing){
+  if(args.count!=3||![args[1] isEqual:@"--test"]||![args[2] length])exit(64);
+  test=args[2];
+ }
+ NSBundle *bundle=NSBundle.mainBundle;
+ permissionChange=updatePermissions(D,bundle.bundleIdentifier,
+     [[bundle objectForInfoDictionaryKey:@"CFBundleVersion"] integerValue],testing,
+     ^BOOL(NSArray *arguments){return runPrivacyTool(arguments);});
  [D registerDefaults:@{@"code":@49,@"mods":@(controlKey|optionKey),@"label":@"⌃⌥Space",@"focus":@YES,@"sound":@YES,@"live":@YES}];
  tray=[NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
  tray.menu=[NSMenu new];tray.menu.delegate=self;
@@ -147,6 +159,52 @@ static void updateReport(int code){
  noteEN=en;
  [self refreshStatus];
 }
+-(BOOL)missingTypingAccess {
+ return !testing&&(flag(@"live")||flag(@"paste"))&&!AXIsProcessTrusted();
+}
+-(void)requestTypingAccess {
+ if(![self missingTypingAccess])return;
+ AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES});
+ // macOS prompts asynchronously. Refresh the tray as soon as the user grants access.
+ [accessTimer invalidate];
+ __block int ticks=120;
+ accessTimer=[NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer){
+  if(![self missingTypingAccess]||--ticks==0){
+   [timer invalidate];
+   self->accessTimer=nil;
+   [self refreshStatus];
+  }
+ }];
+}
+-(void)explainPermissionChange {
+ waiting=YES;
+ NSAlert *alert=[NSAlert new];
+ BOOL typing=flag(@"live")||flag(@"paste");
+ if(permissionChange==PermissionsFailed){
+  alert.messageText=UI(@"Проверьте разрешения PepeKey",@"Check PepeKey permissions");
+  alert.informativeText=UI(@"macOS не удалось сбросить все разрешения. Проверьте микрофон и универсальный доступ. Если ввод не работает, удалите старую запись PepeKey кнопкой «−» и добавьте приложение заново.",
+                           @"macOS could not reset both permissions. Check Microphone and Accessibility. If typing fails, remove the old PepeKey entry with the minus button and add the app again.");
+ }else{
+  alert.messageText=UI(@"PepeKey обновлён",@"PepeKey updated");
+  alert.informativeText=typing?
+   UI(@"Старые разрешения сброшены. Разрешите микрофон, затем включите PepeKey в «Универсальном доступе» для ввода текста. Настройки сохранены.",
+      @"Previous permissions were reset. Allow microphone access, then enable PepeKey in Accessibility for typing. Your settings are saved."):
+   UI(@"Старые разрешения сброшены. Разрешите микрофон для диктовки. В режиме копирования универсальный доступ не нужен.",
+      @"Previous permissions were reset. Allow microphone access for dictation. Clipboard mode does not need Accessibility.");
+ }
+ [alert addButtonWithTitle:UI(@"Настроить доступ",@"Set up access")];
+ [alert addButtonWithTitle:UI(@"Позже",@"Later")];
+ [NSApp activateIgnoringOtherApps:YES];
+ BOOL proceed=[alert runModal]==NSAlertFirstButtonReturn;
+ waiting=NO;
+ if(!proceed)return;
+ AVAuthorizationStatus access=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+ if(access==AVAuthorizationStatusNotDetermined)[self requestMicrophone];
+ else if(access!=AVAuthorizationStatusAuthorized||!typing)
+  [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"]];
+ else if([self missingTypingAccess])[self requestTypingAccess];
+ else [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
+}
 -(NSString*)statusText {
  if(installing)return UI(@"Устанавливаю обновление…",@"Installing update…");
  NSString *status=UI(noteRU,noteEN);
@@ -154,13 +212,17 @@ static void updateReport(int code){
   AVAuthorizationStatus access=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
   if(access==AVAuthorizationStatusDenied||access==AVAuthorizationStatusRestricted)
    status=UI(@"Нет доступа к микрофону",@"Microphone access denied");
+  else if(access==AVAuthorizationStatusNotDetermined)
+   status=UI(@"Разрешите микрофон",@"Allow microphone access");
+  else if(!copied&&[self missingTypingAccess])
+   status=UI(@"Разрешите ввод текста",@"Allow typing");
 
  }
  return status;
 }
 -(void)refreshStatus {
  AVAuthorizationStatus access=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
- BOOL blocked=access==AVAuthorizationStatusDenied||access==AVAuthorizationStatusRestricted;
+ BOOL blocked=access!=AVAuthorizationStatusAuthorized||[self missingTypingAccess];
  TrayPose pose=mic?TrayListen:failed||!key||blocked?TrayAlert:busy||!ready?TrayThink:TrayRest;
  NSString *status=[self statusText];
  NSString *label=[@"PepeKey · " stringByAppendingString:status];
@@ -197,9 +259,11 @@ static void updateReport(int code){
  [self refreshStatus];
  [m addItem:[NSMenuItem sectionHeaderWithTitle:[@"PepeKey · " stringByAppendingString:[self statusText]]]];
  if(mic)[self row:UI(@"Остановить запись",@"Stop recording") tag:9 icon:@"stop.circle.fill"].enabled=YES;
- if(!AXIsProcessTrusted()&&(flag(@"live")||flag(@"paste")))
+ if([self missingTypingAccess])
   [self row:UI(@"Разрешить ввод…",@"Allow typing…") tag:12 icon:@"accessibility"];
  AVAuthorizationStatus access=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+ if(!testing&&access==AVAuthorizationStatusNotDetermined)
+  [self row:UI(@"Разрешить микрофон…",@"Allow microphone…") tag:31 icon:@"mic"];
  if(access==AVAuthorizationStatusDenied||access==AVAuthorizationStatusRestricted)
   [self row:UI(@"Настройки микрофона…",@"Microphone settings…") tag:14 icon:@"mic.slash"];
  NSString *shortcut=key?UI(@"Изменить сочетание",@"Change shortcut"):UI(@"Сочетание занято",@"Shortcut unavailable");
@@ -236,7 +300,8 @@ static void updateReport(int code){
  [self refreshStatus];break;}
 
  case 14:[NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"]];break;
- case 12:[NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];break;
+ case 31:[self requestMicrophone];break;
+ case 12:[self requestTypingAccess];[NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];break;
  case 1:case 2:[D setBool:i.tag==2 forKey:@"en"];break;
  case 3:case 4:[D setBool:i.tag==4 forKey:@"toggle"];break;
  case 5:[self shortcut];break;
@@ -249,9 +314,7 @@ static void updateReport(int code){
  case 8:case 7:case 18:{
  [D setBool:i.tag==8 forKey:@"live"];
  [D setBool:i.tag==7 forKey:@"paste"];
- if(i.tag!=18&&!testing&&!AXIsProcessTrusted()){
-  AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES});
- }
+ if(i.tag!=18)[self requestTypingAccess];
  [self refreshStatus];
  break;}
  case 9:[self stop];break;
@@ -288,16 +351,26 @@ static void updateReport(int code){
  waiting=NO;
  [self refreshStatus];
 }
+-(void)requestMicrophone {
+ waiting=YES;
+ [self showRU:@"Доступ к микрофону" en:@"Microphone access"];
+ [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL ok){
+  dispatch_async(dispatch_get_main_queue(),^{
+   self->waiting=NO;
+   if(ok){
+    [self showRU:@"Нажмите сочетание ещё раз" en:@"Press the shortcut again"];
+    [self requestTypingAccess];
+   }else [self showRU:@"Готово" en:@"Ready"];
+  });
+ }];
+}
 -(void)press:(BOOL)down{
  if(test||installing)return;
  int action=edge(down,flag(@"toggle"),mic!=NULL);
  if(action<0){[self stop];return;}
  if(action!=1||!ready||busy||waiting)return;
  AVAuthorizationStatus status=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
- if(status==AVAuthorizationStatusNotDetermined){
- waiting=YES;[self showRU:@"Доступ к микрофону" en:@"Microphone access"];
- [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL ok){
- dispatch_async(dispatch_get_main_queue(),^{self->waiting=NO;if(ok)[self showRU:@"Нажмите сочетание ещё раз" en:@"Press the shortcut again"];else [self showRU:@"Готово" en:@"Ready"];});}];return;}
+ if(status==AVAuthorizationStatusNotDetermined){[self requestMicrophone];return;}
  if(status!=AVAuthorizationStatusAuthorized){[self showRU:@"Готово" en:@"Ready"];return;}
  target=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
  streaming=flag(@"live");
@@ -323,7 +396,7 @@ static void updateReport(int code){
  [indicator stop];close_microphone(mic);mic=NULL;busy=YES;
  end_session();[self freezeField];if(flag(@"sound"))playTone(off);[self showRU:@"Распознаю…" en:@"Transcribing…"];
 }
--(void)applicationWillTerminate:(NSNotification*)n{if(key)UnregisterEventHotKey(key);close_microphone(mic);}
+-(void)applicationWillTerminate:(NSNotification*)n{[accessTimer invalidate];if(key)UnregisterEventHotKey(key);close_microphone(mic);}
 -(void)result:(int)code text:(NSString*)s{
  if(code==3){
  if(!test&&streaming&&mic&&fields.current.appendOnly&&![fields deliverCommitted:s]){
@@ -402,6 +475,7 @@ static void updateReport(int code){
  }
  if(!code){
  [self showRU:@"Готово" en:@"Ready"];
+ if(permissionChange!=PermissionsUnchanged){[self explainPermissionChange];return;}
  if(!flag(@"welcome14")){
  [D setBool:YES forKey:@"welcome14"];
  waiting=YES;
@@ -420,9 +494,7 @@ static void updateReport(int code){
  if(needsAccess)[a addButtonWithTitle:UI(@"Настроить ввод",@"Set up typing")];
  [a addButtonWithTitle:UI(@"Закрыть",@"Close")];
  [NSApp activateIgnoringOtherApps:YES];
- if([a runModal]==NSAlertFirstButtonReturn&&needsAccess){
- AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES});
- }
+ if([a runModal]==NSAlertFirstButtonReturn&&needsAccess)[self requestTypingAccess];
  waiting=NO;
  }
  return;

@@ -732,7 +732,8 @@ int main(int argc, char **argv) {
     assert(SUCCEEDED(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation,
                                       (void **)&automation)) &&
            automation);
-    for (int n = 0; !app && n < 180; n++) {
+    // A fresh Chrome profile can take more than ten seconds on a cold CI desktop.
+    for (int n = 0; !app && n < 900; n++) {
         EnumWindows(findApp, 0);
         pump(50);
     }

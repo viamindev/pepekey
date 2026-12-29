@@ -10,6 +10,13 @@ The macOS build renders the icon set from the indicator artwork. After changing 
 
 ## Verification
 
+Run the upgrade permission tests with isolated defaults and a command recorder. These tests never change privacy settings. The packaged app skips permission migration in test mode and rejects malformed test arguments before setup.
+
+    clang -fobjc-arc -Wall macos/PermissionsTest.m -framework Foundation -o target/PermissionsTest
+    target/PermissionsTest
+
+Increment CFBundleVersion for every Mac release. An upgrade resets only this bundle’s Microphone and Accessibility permissions. A regular relaunch skips both resets, including after a partial failure.
+
 The indicator test simulates voice and silence, checks key timing and repeats the start and stop cycle. It does not open the microphone.
 
     clang -O2 -fobjc-arc macos/PepeTest.m -framework Cocoa -o target/PepeTest

@@ -421,7 +421,7 @@ static void menu(void) {
     updateLabel(update, ARRAYSIZE(update));
     AppendMenuW(m, (checking || mic || processing) ? MF_GRAYED : 0, 80, update);
     AppendMenuW(m, installing ? MF_GRAYED : 0, 99, UI("Выйти", "Quit"));
-    AppendMenuW(m, MF_GRAYED, 0, L"PepeKey 1.5.6");
+    AppendMenuW(m, MF_GRAYED, 0, L"PepeKey 1.5.7");
     POINT p;
     GetCursorPos(&p);
     SetForegroundWindow(window);

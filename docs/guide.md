@@ -1,4 +1,4 @@
-# PepeKey · 1.5.6
+# PepeKey · 1.5.7
 
 ## Русский
 
@@ -27,7 +27,7 @@
 
 ### Обновления
 
-Начиная с 1.5.4 при запуске и затем раз в сутки PepeKey проверяет на GitHub подписанный список версий. Диктовка работает без сети. Записи, текст и настройки не отправляются. Выберите «Обновить до … и перезапустить» в меню. PepeKey проверит подпись списка и SHA-256 пакета. На Mac может понадобиться повторное разрешение «Универсальный доступ». Установленные из исходников копии по этой кнопке переходят на готовую сборку. Чтобы пересобрать локально, снова используйте команду для исходников.
+Начиная с 1.5.4 при запуске и затем раз в сутки PepeKey проверяет на GitHub подписанный список версий. Диктовка работает без сети. Записи, текст и настройки не отправляются. Выберите «Обновить до … и перезапустить» в меню. PepeKey проверит подпись списка и SHA-256 пакета. На Mac каждое обновление заново запрашивает микрофон и универсальный доступ. Выберите «Настроить доступ» и подтвердите оба разрешения. Для режима «Только копировать» достаточно микрофона. Установленные из исходников копии по этой кнопке переходят на готовую сборку. Чтобы пересобрать локально, снова используйте команду для исходников.
 
 ## English
 
@@ -56,6 +56,6 @@ Windows Setup runs without administrator access. For portable use, extract the Z
 
 ### Updates
 
-Starting with 1.5.4, PepeKey checks GitHub for a signed release list at startup and once a day. Dictation works offline. Audio, text and preferences stay local. Select Update and restart in the menu. PepeKey checks the signature and the package SHA-256. macOS may ask for Accessibility again. Using this button on a source build switches to the packaged release. Rerun the source command to compile locally again.
+Starting with 1.5.4, PepeKey checks GitHub for a signed release list at startup and once a day. Dictation works offline. Audio, text and preferences stay local. Select Update and restart in the menu. PepeKey checks the signature and the package SHA-256. After each Mac update, select Set up access and grant Microphone and Accessibility again. Clipboard mode only needs Microphone. Using this button on a source build switches to the packaged release. Rerun the source command to compile locally again.
 
 [GPL-3.0-or-later](../LICENSE)

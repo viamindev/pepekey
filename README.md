@@ -28,10 +28,10 @@
 
 ## Downloads
 
-| Platform | [v1.5.6](https://github.com/viamindev/pepekey/releases/tag/v1.5.6) · Download size | Start recording |
+| Platform | [v1.5.7](https://github.com/viamindev/pepekey/releases/tag/v1.5.7) · Download size | Start recording |
 | --- | --- | --- |
-| macOS 14+ · Apple Silicon | [ZIP · 37.5 MB](https://github.com/viamindev/pepekey/releases/download/v1.5.6/PepeKey-1.5.6-arm64.zip) | Hold / Удерживайте ⌃⌥Space |
-| Windows 10/11 · x64 β | [Setup · 37.7 MB](https://github.com/viamindev/pepekey/releases/download/v1.5.6/PepeKey-1.5.6-windows-x64-setup.exe) · [Portable · 37.4 MB](https://github.com/viamindev/pepekey/releases/download/v1.5.6/PepeKey-1.5.6-windows-x64.zip) | Toggle / Старт и стоп · Ctrl+Alt+Space |
+| macOS 14+ · Apple Silicon | [ZIP · 37.5 MB](https://github.com/viamindev/pepekey/releases/download/v1.5.7/PepeKey-1.5.7-arm64.zip) | Hold / Удерживайте ⌃⌥Space |
+| Windows 10/11 · x64 β | [Setup · 37.7 MB](https://github.com/viamindev/pepekey/releases/download/v1.5.7/PepeKey-1.5.7-windows-x64-setup.exe) · [Portable · 37.4 MB](https://github.com/viamindev/pepekey/releases/download/v1.5.7/PepeKey-1.5.7-windows-x64.zip) | Toggle / Старт и стоп · Ctrl+Alt+Space |
 
 <details>
 <summary>Install from the terminal · Установка через терминал</summary>

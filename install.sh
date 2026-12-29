@@ -2,7 +2,7 @@
 # Download this script to inspect it, or pipe it to bash. Run with --source to build locally.
 set -euo pipefail
 install_pepekey() {
-version=1.5.6
+version=1.5.7
 repo=https://github.com/viamindev/pepekey
 base="$repo/releases/download/v$version"
 source_build=0
