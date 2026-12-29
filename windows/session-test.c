@@ -189,10 +189,13 @@ static void tap(BOOL ctrl, BOOL alt, WORD key) {
     keys(ctrl, alt, key, FALSE);
     keys(ctrl, alt, key, TRUE);
 }
-static BOOL contains(const wchar_t *expected) {
+static BOOL readEditor(const wchar_t *expected, BOOL dispatch) {
     wchar_t text[512] = {0};
     for (int i = 0; i < 95; i++) {
-        pump(10);
+        if (dispatch)
+            pump(10);
+        else
+            Sleep(10);
         if (browser) {
             wchar_t wanted[400];
             swprintf(wanted, ARRAYSIZE(wanted), L"PepeQA-%d-%ls-end", sequence, expected);
@@ -209,6 +212,7 @@ static BOOL contains(const wchar_t *expected) {
            wcslen(text), tray.szTip);
     return FALSE;
 }
+static BOOL contains(const wchar_t *expected) { return readEditor(expected, TRUE); }
 static void reset(void) {
     if (browser) {
         if (sequence++)
@@ -309,7 +313,7 @@ static void run(int scenario) {
     draftText(first);
     if (revised) {
         printf("Revision in session %d: caret=%d, preview=%d\n", sequence, field.caret, !!typed);
-        assert((!browser || field.caret) && contains(L"Другой"));
+        assert((!browser || field.caret) && contains(browser ? L"Другой" : L"Другой мир"));
     }
     draftText("Привет мир сегодня");
     draftText("Привет мир сегодня");
@@ -605,7 +609,7 @@ static void reviseFirstWord(void) {
         pump(15);
     assert(!mic && !processing && contains(expected));
     finalText = NULL;
-    puts("Chrome: 304-character name correction before stop OK");
+    printf("Chrome: %zu-character name correction before stop OK\n", wcslen(expected));
 }
 
 // Feed a known 16 kHz PCM stream to the production engine. The UI stays
@@ -644,9 +648,7 @@ static void realSpeech(void) {
         index = (index + 1) % ARRAYSIZE(buffers);
         assert(mic && (hasField() || pendingHost));
         if (typed && wcslen(typed) > visible) {
-            wchar_t *snapshot = _wcsdup(typed);
-            assert(snapshot && contains(snapshot));
-            free(snapshot);
+            assert(readEditor(typed, FALSE));
             visible = wcslen(typed);
             progress++;
             printf("Live input at %llu ms: %zu visible characters\n", bytes / 32, visible);

@@ -27,7 +27,8 @@ static size_t fieldOffset(const uint16_t *old, size_t n, const uint16_t *text, s
         int gap = 0;
         while (j < len && fieldSeparator(text[j])) {
             uint16_t c = text[j];
-            if (i == n && gap && (c == '"' || c == 0xab || c == 0x201c || c == 0x201e))
+            if (i == n && gap && j + 1 < len && !fieldSeparator(text[j + 1]) &&
+                (c == '"' || c == 0xab || c == 0x201c || c == 0x201e))
                 break;
             if (c <= ' ' || c == 0xa0 || c == 0x2013 || c == 0x2014) gap = 1;
             j++;

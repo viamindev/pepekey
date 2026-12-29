@@ -76,6 +76,7 @@ int main(int argc,char **argv){@autoreleasepool{
   CHECK([sample segment:@"первая фразами"]==nil);
   CHECK([sample segment:@"Другая фраза"]==nil);
   CHECK([[sample segment:@"Первая фраза!"] isEqual:@""]);
+  CHECK([[sample segment:@"Первая фраза. \""] isEqual:@""]);
   app=[Menu new];
   for(int n=0;n<45;n++){spin(.08);if([app simulateStart:pid streaming:YES]&&[value(focused(pid)) isEqual:@""]){spin(.25);break;}}
   CHECK([app simulateStart:pid streaming:YES]);
